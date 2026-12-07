@@ -29,37 +29,37 @@
             constructor() {
                 super('GameScene');
                 this.tileSize = 45;
-                this.playerSprites = {}; 
-                this.moveDuration = 150; // ms pour traverser une case
+                this.playerSprites = {};
+                this.moveDuration = 150; // ms pour traverser une case (mis à jour via bonus vitesse)
             }
 
             preload() {
-                // Chargement des ressources graphiques du personnage
-                //Flora
+                // Chargement des ressources graphiques des personnages
+                // Flora
                 this.load.image('flora_back', '/Sprite_Characters/Flora/FloraBackStatic.png');
                 this.load.image('flora_front', '/Sprite_Characters/Flora/FloraFrontStatic.png');
                 this.load.image('flora_left', '/Sprite_Characters/Flora/FloraLeftStatic.png');
                 this.load.image('flora_right', '/Sprite_Characters/Flora/FloraRightStatic.png');
 
-                //Clover
+                // Clover
                 this.load.image('clover_back', '/Sprite_Characters/Clover/CloverBackStatic.png');
                 this.load.image('clover_front', '/Sprite_Characters/Clover/CloverFrontStatic.png');
                 this.load.image('clover_left', '/Sprite_Characters/Clover/CloverLeftStatic.png');
                 this.load.image('clover_right', '/Sprite_Characters/Clover/CloverRightStatic.png');
 
-                //ivy
+                // Ivy
                 this.load.image('ivy_back', '/Sprite_Characters/Ivy/IvyBackStatic.png');
                 this.load.image('ivy_front', '/Sprite_Characters/Ivy/IvyFrontStatic.png');
                 this.load.image('ivy_left', '/Sprite_Characters/Ivy/IvyLeftStatic.png');
                 this.load.image('ivy_right', '/Sprite_Characters/Ivy/IvyRightStatic.png');
 
-                //Moon
+                // Moon
                 this.load.image('moon_back', '/Sprite_Characters/Moon/MoonBackStatic.png');
                 this.load.image('moon_front', '/Sprite_Characters/Moon/MoonFrontStatic.png');
                 this.load.image('moon_left', '/Sprite_Characters/Moon/MoonLeftStatic.png');
                 this.load.image('moon_right', '/Sprite_Characters/Moon/MoonRightStatic.png');
 
-                //Bombs
+                // Bombes, blocs et explosions
                 this.load.image('bomb_normal', '/Sprite_Elements/BombNormal.png');
                 this.load.image('bomb_white', '/Sprite_Elements/BombWhite.png');
                 this.load.image('blocC_buisson0', '/Sprite_Elements/BlocC_buisson0.png');
@@ -68,15 +68,18 @@
                 this.load.image('explosion_center', '/Sprite_Elements/Explosion00.png');
                 this.load.image('explosion_side', '/Sprite_Elements/Explosion01.png');
                 this.load.image('explosion_end', '/Sprite_Elements/Explosion02.png');
-
-
-
-                
             }
 
             create() {
                 this.cursors = this.input.keyboard.createCursorKeys();
+                this.spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
                 this.moveTimer = 0;
+
+                this.bombSprites = {};
+                this.bombFlashTimers = {};
+                this.bonusSprites = {};
+                this.gridRects = [];
+                this.gridSprites = [];
 
                 // Écoute de la grille initiale envoyée par le serveur
                 socket.on('initGrid', (grid) => {
@@ -108,11 +111,29 @@
                     }
                 });
 
+                // Gestion des bonus
+                socket.on('initBonuses', (bonusList) => {
+                    if (!Array.isArray(bonusList)) return;
+                    for (const b of bonusList) {
+                        this.createBonusSprite(b);
+                    }
+                });
 
-                // In create():
-                this.bombSprites = {};
-                this.spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
-                this.bombSprites = {};
+                socket.on('bonusCollected', (data) => {
+                    this.removeBonusSprite(data.id);
+                });
+
+                socket.on('bonusDestroyed', (data) => {
+                    this.removeBonusSprite(data.id);
+                });
+
+                socket.on('playerStatsUpdated', (stats) => {
+                    if (stats && typeof stats.moveDelay === 'number') {
+                        this.moveDuration = stats.moveDelay;
+                    }
+                });
+
+            
                 this.bombFlashTimers = {};
                 this.gridRects = [];
 
@@ -150,16 +171,14 @@
                         }
                     });
                     this.bombFlashTimers[bomb.id] = flashTimer;
-            
                 });
 
-
+                // Explosion d'une bombe
                 socket.on('bombExploded', (data) => {
                     if (this.bombSprites[data.id]) {
                         this.bombSprites[data.id].destroy();
                         delete this.bombSprites[data.id];
                     }
-
 
                     if (data.destroyedTiles) {
                         for (const tile of data.destroyedTiles) {
@@ -172,6 +191,12 @@
                                 blockSprite.destroy();
                                 this.gridSprites[tile.y][tile.x] = null;
                             }
+                        }
+                    }
+
+                    if (Array.isArray(data.spawnedBonuses)) {
+                        for (const bonus of data.spawnedBonuses) {
+                            this.createBonusSprite(bonus);
                         }
                     }
 
@@ -225,8 +250,6 @@
 
 
             update(time) {
-                // Gestion des contrôles clavier avec limitation de fréquence
-                        // In update():
                 if (Phaser.Input.Keyboard.JustDown(this.spaceKey)) {
                     socket.emit('placeBomb');
                 }
@@ -263,13 +286,13 @@
                             this.tileSize,
                             this.getTileColor(cell)
                         );
-                        
+
                         this.gridRects[y][x] = rect;
 
                         // Sprite par-dessus la case selon son type
                         let key = null;
-                        if (cell === 2) key = 'blocC_buisson0';   // bloc cassable (violet)
-                        else if (cell === 1) key = 'blocS_pierre'; // tous les murs incassables : bordure + piliers
+                        if (cell === 2) key = 'blocC_buisson0';      // bloc cassable
+                        else if (cell === 1) key = 'blocS_pierre';   // mur incassable (bordure + piliers)
                         if (key) {
                             const s = this.add.sprite(
                                 x * this.tileSize + this.tileSize / 2,
@@ -285,9 +308,47 @@
             }
 
             getTileColor(cell) {
-                if (cell === 1) return 0x7a7fa7;      // Mur incassable
+                if (cell === 1) return 0x7a7fa7; // Mur incassable
                 if (cell === 2) return 0xabcfc7; // Mur cassable
-                return 0xabcfc7;                   // Sol (0)
+                return 0xabcfc7;                 // Sol (0)
+            }
+
+            createBonusSprite(bonus) {
+                if (!bonus || this.bonusSprites[bonus.id]) return;
+
+                const px = bonus.x * this.tileSize + this.tileSize / 2;
+                const py = bonus.y * this.tileSize + this.tileSize / 2;
+
+                // Couleur et lettre distinctives par type de bonus :
+                // 'speed' (Vitesse) = jaune, 'range' (Portée) = rouge/orange, 'bomb_cooldown' (Temps de pose) = bleu
+                const styles = {
+                    speed: { color: 0xf5c518, label: 'V' },
+                    range: { color: 0xe84828, label: 'R' },
+                    bomb_cooldown: { color: 0x2b8cbe, label: 'T' }
+                };
+                const style = styles[bonus.type] || { color: 0xffffff, label: '+' };
+
+                const container = this.add.container(px, py);
+                container.setDepth(4);
+
+                const badge = this.add.circle(0, 0, this.tileSize * 0.32, style.color, 1);
+                badge.setStrokeStyle(2, 0x1e242b);
+
+                const text = this.add.text(0, 0, style.label, {
+                    fontSize: '15px',
+                    fontStyle: 'bold',
+                    color: '#ffffff'
+                }).setOrigin(0.5);
+
+                container.add([badge, text]);
+                this.bonusSprites[bonus.id] = container;
+            }
+
+            removeBonusSprite(id) {
+                if (this.bonusSprites[id]) {
+                    this.bonusSprites[id].destroy();
+                    delete this.bonusSprites[id];
+                }
             }
 
             spawnTimedFlames(flames, duration = 450) {
@@ -346,7 +407,7 @@
 
                 const bush = this.add.sprite(px, py, 'blocC_buisson1');
                 bush.setDisplaySize(this.tileSize - 4, this.tileSize - 4);
-                bush.setDepth(9); // Above the center flame (depth 8) so it is clearly visible
+                bush.setDepth(9);
 
                 this.tweens.add({
                     targets: bush,
@@ -360,69 +421,53 @@
             }
 
             createOrUpdatePlayer(player) {
-            const targetX = player.x * this.tileSize + this.tileSize / 2;
-            const targetY = player.y * this.tileSize + this.tileSize / 2;
-            const isLocal = (player.id === socket.id);
+                const targetX = player.x * this.tileSize + this.tileSize / 2;
+                const targetY = player.y * this.tileSize + this.tileSize / 2;
+                const isLocal = (player.id === socket.id);
 
-            // Choix du personnage selon le numéro du joueur
-            const NAMES = ['flora', 'clover', 'ivy', 'moon'];
-            const slotIndex = (typeof player.num === 'number' ? player.num : 0) % NAMES.length;
-            const charName = NAMES[slotIndex];
+                // Choix du personnage selon le numéro du joueur
+                const NAMES = ['flora', 'clover', 'ivy', 'moon'];
+                const slotIndex = (typeof player.num === 'number' ? player.num : 0) % NAMES.length;
+                const charName = NAMES[slotIndex];
 
-            const sprite = this.playerSprites[player.id];
+                const sprite = this.playerSprites[player.id];
 
-            if (sprite) {
-                // Direction du sprite
-                if (player.direction) {
-                    this.updatePlayerDirection(sprite, player.direction);
+                if (sprite) {
+                    if (player.direction) {
+                        this.updatePlayerDirection(sprite, player.direction);
+                    }
+
+                    if (sprite.moveTween) sprite.moveTween.stop();
+
+                    sprite.moveTween = this.tweens.add({
+                        targets: sprite,
+                        x: targetX,
+                        y: targetY,
+                        duration: this.moveDuration,
+                        ease: 'Linear'
+                    });
+                } else {
+                    const pSprite = this.add.sprite(targetX, targetY, `${charName}_front`);
+                    pSprite.charName = charName;
+                    pSprite.setDisplaySize(this.tileSize - 10, this.tileSize - 10);
+                    pSprite.setDepth(10);
+
+                    if (isLocal) {
+                        this.localPlayer = pSprite;
+                    }
+
+                    this.playerSprites[player.id] = pSprite;
                 }
-
-                // Annule le déplacement en cours pour éviter les chevauchements
-                if (sprite.moveTween) sprite.moveTween.stop();
-
-                // Glissement fluide vers la nouvelle case
-                sprite.moveTween = this.tweens.add({
-                    targets: sprite,
-                    x: targetX,
-                    y: targetY,
-                    duration: this.moveDuration,
-                    ease: 'Linear'
-                });
-
-            } else {
-                // Création : le sprite apparaît directement, sans animation
-                const pSprite = this.add.sprite(targetX, targetY, `${charName}_front`);
-                pSprite.charName = charName;
-                pSprite.setDisplaySize(this.tileSize - 10, this.tileSize - 10);
-                pSprite.setDepth(10);
-
-                if (isLocal) {
-                    this.localPlayer = pSprite;
-                }
-
-                this.playerSprites[player.id] = pSprite;
             }
-        }
 
-            // Direction helper method
             updatePlayerDirection(sprite, direction) {
-
-                ///charName not found!
                 const charName = sprite.charName;
-                console.log("Changing direction to:", direction);
-                console.log("Name:", charName );
-                console.log(`${charName}_back`);
-
-
-              
                 if (direction === 'up') sprite.setTexture(`${charName}_back`);
                 else if (direction === 'down') sprite.setTexture(`${charName}_front`);
                 else if (direction === 'left') sprite.setTexture(`${charName}_left`);
                 else if (direction === 'right') sprite.setTexture(`${charName}_right`);
-             
             }
         }
-
 
         // Configuration globale de l'instance Phaser
         const config = {

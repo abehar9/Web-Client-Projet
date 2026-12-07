@@ -1,33 +1,40 @@
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
-const { createGrid } = require('./game/game.js'); 
-const Player = require('./game/player.js'); 
-const MOVE_DELAY = 150;
+const { createGrid } = require('./game/game.js');
+const Player = require('./game/player.js');
+
+const DEFAULT_MOVE_DELAY = 150;
+const BONUS_DROP_CHANCE = 0.35;
+const BONUS_TYPES = ['speed', 'range', 'bomb_cooldown'];
+
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 
-// Sert les fichiers statiques du dossier public
 app.use(express.static('public'));
-
-// Génération de la grille de jeu initiale
 
 const GRID_WIDTH = 13;
 const GRID_HEIGHT = 13;
 const gameGrid = createGrid(GRID_WIDTH, GRID_HEIGHT);
-const players = {}; 
-const bombs = {}; // key: `${gridX},${gridY}`
+const players = {};
+const bombs = {};   // key: `${gridX},${gridY}`
+const bonuses = {}; // key: `${gridX},${gridY}` -> { id, x, y, type }
 
-// Define the 4 classic Bomberman corner spawn points
 const spawnPoints = [
-    { x: 1, y: 1 },                         // Top-Left
-    { x: GRID_WIDTH - 2, y: GRID_HEIGHT - 2 }, // Bottom-Right (11, 11)
-    { x: GRID_WIDTH - 2, y: 1 },             // Top-Right (11, 1)
-    { x: 1, y: GRID_HEIGHT - 2 }             // Bottom-Left (1, 11)
+    { x: 1, y: 1 },
+    { x: GRID_WIDTH - 2, y: GRID_HEIGHT - 2 },
+    { x: GRID_WIDTH - 2, y: 1 },
+    { x: 1, y: GRID_HEIGHT - 2 }
 ];
 
 const MAX_PLAYERS = spawnPoints.length;
+
+function getRandomBonusType() {
+    const idx = Math.floor(Math.random() * BONUS_TYPES.length);
+    return BONUS_TYPES[idx];
+}
+
 io.on('connection', (socket) => {
     console.log(`Joueur connecté : ${socket.id}`);
 
@@ -36,40 +43,34 @@ io.on('connection', (socket) => {
         socket.disconnect(true);
         return;
     }
-    
-    // Initialisation du joueur à sa position de départ
-    // Determine the next spawn point based on the number of connected players
-    const spawnIndex = Object.keys(players).length % spawnPoints.length ;
 
+    const spawnIndex = Object.keys(players).length % spawnPoints.length;
     const usedNums = new Set(Object.values(players).map(p => p.num));
     let playerNum = 0;
     while (usedNums.has(playerNum) && playerNum < spawnPoints.length) {
         playerNum++;
     }
-    
     playerNum = playerNum % spawnPoints.length;
 
-    console.log("spawnIndex: ", spawnIndex)
     const spawn = spawnPoints[spawnIndex];
     players[socket.id] = new Player(socket.id, spawn.x, spawn.y, playerNum);
 
-    // Informe les autres participants de l'arrivée d'un nouveau joueur
     socket.broadcast.emit('newPlayer', players[socket.id]);
 
-    // Envoi des données de jeu lorsque le client est prêt à les recevoir
     socket.on('requestGameData', () => {
         socket.emit('initGrid', gameGrid);
         socket.emit('currentPlayers', players);
+        socket.emit('initBonuses', Object.values(bonuses));
+        socket.emit('playerStatsUpdated', players[socket.id]);
     });
 
-    // Gestion des déplacements avec validation des collisions sur la grille
     socket.on('playerMove', (direction) => {
         const player = players[socket.id];
         if (!player) return;
 
-        // Anti-spam : vitesse limitée, avec 10 ms de tolérance pour la gigue réseau
+        const moveDelay = player.moveDelay || DEFAULT_MOVE_DELAY;
         const now = Date.now();
-        if (player.lastMove && now - player.lastMove < MOVE_DELAY - 10) return;
+        if (player.lastMove && now - player.lastMove < moveDelay - 10) return;
 
         let newX = player.x;
         let newY = player.y;
@@ -79,10 +80,13 @@ io.on('connection', (socket) => {
         else if (direction === 'left') newX--;
         else if (direction === 'right') newX++;
 
+        // Empêche aussi d'entrer sur une case occupée par une bombe
+        const targetBombKey = `${newX},${newY}`;
         if (
             newY >= 0 && newY < gameGrid.length &&
             newX >= 0 && newX < gameGrid[0].length &&
-            gameGrid[newY][newX] === 0
+            gameGrid[newY][newX] === 0 &&
+            !bombs[targetBombKey]
         ) {
             player.x = newX;
             player.y = newY;
@@ -100,10 +104,33 @@ io.on('connection', (socket) => {
             }
 
             io.emit('updatePlayerPosition', player);
+
+            // Vérifie si un bonus se trouve sur cette case
+            const bonusKey = `${newX},${newY}`;
+            if (bonuses[bonusKey]) {
+                const collectedBonus = bonuses[bonusKey];
+                delete bonuses[bonusKey];
+                player.applyBonus(collectedBonus.type);
+
+                io.emit('bonusCollected', {
+                    id: collectedBonus.id,
+                    x: newX,
+                    y: newY,
+                    type: collectedBonus.type,
+                    playerId: player.id
+                });
+
+                socket.emit('playerStatsUpdated', {
+                    id: player.id,
+                    moveDelay: player.moveDelay,
+                    bombRange: player.bombRange,
+                    bombCooldown: player.bombCooldown,
+                    maxBombs: player.maxBombs
+                });
+            }
         }
     });
 
-    // Gestion de la déconnexion d'un joueur
     socket.on('disconnect', () => {
         console.log(`Joueur déconnecté : ${socket.id}`);
         delete players[socket.id];
@@ -114,30 +141,34 @@ io.on('connection', (socket) => {
         const player = players[socket.id];
         if (!player) return;
 
-        // 1. Check player's active bomb limit
+        const now = Date.now();
+        // Vérifie le temps de recharge entre deux poses de bombe
+        if (player.lastBombTime && now - player.lastBombTime < player.bombCooldown) {
+            return;
+        }
+
         if (player.activeBombs >= player.maxBombs) return;
 
-        // 2. Snap to current grid tile and prevent stacking two bombs on one tile
         const bx = Math.round(player.x);
         const by = Math.round(player.y);
         const key = `${bx},${by}`;
         if (bombs[key]) return;
 
-        // 3. Create bomb and broadcast to all clients
         player.activeBombs++;
+        player.lastBombTime = now;
+
         const bomb = { id: key, ownerId: player.id, x: bx, y: by, range: player.bombRange };
         bombs[key] = bomb;
         io.emit('bombPlaced', bomb);
 
-        // 4. Detonate after 3 seconds
         setTimeout(() => {
             delete bombs[key];
             if (players[player.id]) {
                 players[player.id].activeBombs--;
             }
 
-            // --- START: Scan blast & update gameGrid ---
             const destroyedTiles = [];
+            const spawnedBonuses = [];
             const flames = [{ x: bx, y: by, kind: 'center', dir: null }];
             const directions = [
                 { name: 'up', dx: 0, dy: -1 },
@@ -165,14 +196,33 @@ io.on('connection', (socket) => {
                         gameGrid[ty][tx] = 0;
                         destroyedTiles.push({ x: tx, y: ty, value: 0 });
                         flames.push({ x: tx, y: ty, kind: 'end', dir: name });
+
+                        // Fait apparaître un bonus aléatoire si la case n'en a pas déjà un
+                        const bKey = `${tx},${ty}`;
+                        if (!bonuses[bKey] && Math.random() < BONUS_DROP_CHANCE) {
+                            const newBonus = {
+                                id: bKey,
+                                x: tx,
+                                y: ty,
+                                type: getRandomBonusType()
+                            };
+                            bonuses[bKey] = newBonus;
+                            spawnedBonuses.push(newBonus);
+                        }
                         break;
+                    }
+
+                    // Si la flamme touche un bonus non ramassé, il est détruit
+                    const hitBonusKey = `${tx},${ty}`;
+                    if (bonuses[hitBonusKey]) {
+                        delete bonuses[hitBonusKey];
+                        io.emit('bonusDestroyed', { id: hitBonusKey });
                     }
 
                     const kind = step === bomb.range ? 'end' : 'side';
                     flames.push({ x: tx, y: ty, kind, dir: name });
                 }
             }
-            // --- END: Scan blast & update gameGrid ---
 
             const flameKeys = new Set(flames.map((f) => `${f.x},${f.y}`));
             console.log('Blast tiles:', [...flameKeys], 'Players:', Object.values(players).map(p => ({
@@ -191,7 +241,8 @@ io.on('connection', (socket) => {
                 y: by,
                 range: bomb.range,
                 destroyedTiles,
-                flames
+                flames,
+                spawnedBonuses
             });
         }, 3000);
     });
