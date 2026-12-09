@@ -27,7 +27,10 @@ brew trust --formula mongodb/brew/mongodb-database-tools
 brew install mongodb-community
 
 # ÉTAPE 2 - 
---- Pour Windows, Linux, macOs ---
+--- Pour Windows ---
+
+--- Linux, macOs ---
+brew services start mongodb/brew/mongodb-community
 
 ------Démarrer le jeu 
 npm run
