@@ -11,7 +11,6 @@ import http from 'http';
 import { Server } from 'socket.io';
 import { createGrid } from './game/game.js';
 import { connectDB } from './database/connection.js';       //connection BDD
-import { randomUUID } = require('crypto'); //pour les codes de room
 import Player from './game/player.js';
 import PlayerModel from './database/models/PlayerModel.js'; //modèle de l'entité Player
 
