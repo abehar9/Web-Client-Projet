@@ -1,4 +1,4 @@
-function createGrid(width = 13, height = 13) {
+export function createGrid(width = 13, height = 13) {
     let grille = [];
 
     for (let y = 0; y < height; y++) {
@@ -9,10 +9,9 @@ function createGrid(width = 13, height = 13) {
                 ligne.push(1);
             } 
             // Espace libre autour des joueurs prend des valeurs : 0
-            else if ((x <= 2 && y <= 2) || (x >= width - 3 && y >= height - 3)) {
+            else if ((x <= 2 && y <= 2)|| (x >= 12 && y >= 10) || (x >= 10 && y <= 2) || (x <= 2 && y >= 10) || (x >= width - 3 && y >= height - 3))  {
                 ligne.push(0);
             } 
-            // Apparition de Murs cassables de maniere aléatoire (prend la valeur : 2) ou vides (0)
             else {
                 ligne.push(Math.random() < 0.5 ? 2 : 0);
             }
@@ -22,4 +21,4 @@ function createGrid(width = 13, height = 13) {
     return grille;
 }
 
-module.exports = { createGrid };
+//module.exports = { createGrid };

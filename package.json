@@ -13,13 +13,14 @@
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "type": "commonjs",
   "bugs": {
     "url": "https://github.com/abehar9/Web-Client-Projet/issues"
   },
   "homepage": "https://github.com/abehar9/Web-Client-Projet#readme",
   "dependencies": {
     "express": "^5.3.0",
+    "mongoose": "^9.13.3",
     "socket.io": "^4.8.4"
-  }
+  },
+  "type": "module"
 }

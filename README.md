@@ -13,18 +13,25 @@ curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
 \. "$HOME/.nvm/nvm.sh"
 ------Installer la dernière version de Node.js
 nvm install --lts
+------Installer npm
+npm install
 ------Verifier la version de Node et de npm
 node -v
 npm -v
 ------Installer Mongoose
-sudo chown -R $(id -u):$(id -g) ~/.npm
-npm install mongoose
-//rentrer le mot de passe de notre compte macOs
+npm install mongoose 
+//puis rentrer le mot de passe de notre compte macOs
+------Installer Mongodb community
+brew trust --formula mongodb/brew/mongodb-community
+brew trust --formula mongodb/brew/mongodb-database-tools
+brew install mongodb-community
 
 # ÉTAPE 2 - 
---- Pour Windows, Linux, macOs ---
-------Dans le dossier Web-Client-Projet, installer npm
-npm install
+--- Pour Windows ---
+
+--- Linux, macOs ---
+brew services start mongodb/brew/mongodb-community
+
 ------Démarrer le jeu 
 npm run
 node index.js

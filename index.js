@@ -1,9 +1,20 @@
-const express = require('express');
-const http = require('http');
-const { Server } = require('socket.io');
-const { randomUUID } = require('crypto');
-const { createGrid } = require('./game/game.js');
-const Player = require('./game/player.js');
+// const express = require('express');
+// const http = require('http');
+// const { Server } = require('socket.io');
+// const { createGrid } = require('./game/game.js');
+// const Player = require('./game/player.js');
+
+// On passe en import (recommendantion du prof) -- pour être uniforme avec l'insertion de la base de données 
+//J'ai gardé le reste au cas où il y a un problème
+import express from 'express';
+import http from 'http';
+import { Server } from 'socket.io';
+import { createGrid } from './game/game.js';
+import { connectDB } from './database/connection.js';       //connection BDD
+import { randomUUID } = require('crypto'); //pour les codes de room
+import Player from './game/player.js';
+import PlayerModel from './database/models/PlayerModel.js'; //modèle de l'entité Player
+
 
 const DEFAULT_MOVE_DELAY = 150;
 const BONUS_DROP_CHANCE = 0.35;
@@ -369,6 +380,8 @@ io.on('connection', (socket) => {
 
     socket.on('leaveRoom', () => removePlayer(room, me));
 });
+
+await connectDB();  //attente de la connection à la BDD
 
 server.listen(8080, () => {
     console.log('Serveur lancé sur http://localhost:8080');
