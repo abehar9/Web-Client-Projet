@@ -8,11 +8,12 @@
 //J'ai gardé le reste au cas où il y a un problème
 import express from 'express';
 import http from 'http';
+import { randomUUID } from 'crypto';                        // pour les jetons des joueurs
 import { Server } from 'socket.io';
 import { createGrid } from './game/game.js';
-import { connectDB } from './database/connection.js';       //connection BDD
+// import { connectDB } from './database/connection.js';       //connection BDD (désactivée pour l'instant)
 import Player from './game/player.js';
-import PlayerModel from './database/models/PlayerModel.js'; //modèle de l'entité Player
+// import PlayerModel from './database/models/PlayerModel.js'; //modèle de l'entité Player (désactivé)
 
 
 const DEFAULT_MOVE_DELAY = 150;
@@ -44,7 +45,7 @@ function getRandomBonusType() {
 
 const rooms = {};
 function generateRoomId() {
-    let roomId;
+    let code;
     do {
         code = Math.floor(1000+Math.random() * 9000); // Génère un nombre aléatoire entre 1000 et 9999
     } while (rooms[code]); // Vérifie que le code n'est pas déjà utilisé
@@ -53,222 +54,247 @@ function generateRoomId() {
 
 // --- Une partie par room : ici "io" n'envoie qu'aux joueurs de la room ---
 function createGame(io, roomId) {
-const gameGrid = createGrid(GRID_WIDTH, GRID_HEIGHT);
-const players = {};
-const bombs = {};   // key: `${gridX},${gridY}`
-const bonuses = {}; // key: `${gridX},${gridY}` -> { id, x, y, type }
+    const gameGrid = createGrid(GRID_WIDTH, GRID_HEIGHT);
+    const players = {};         // key: socket.id courant
+    const deadNums = new Set(); // numéros de joueurs morts (pas de réapparition au reload)
+    const bombs = {};           // key: `${gridX},${gridY}`
+    const bonuses = {};         // key: `${gridX},${gridY}` -> { id, x, y, type }
 
-function handlePlayerDeath(player, io) {
-    if (!player || !player.alive) return;
+    function handlePlayerDeath(player) {
+        if (!player || !player.alive) return;
 
-    const died = player.takeDamage(1);
-    console.log(`Player ${player.id} hit! lives=${player.lives}, alive=${player.alive}, died=${died}`);
+        const died = player.takeDamage(1);
+        console.log(`Player ${player.id} hit! lives=${player.lives}, alive=${player.alive}, died=${died}`);
 
-    if (died) {
-        io.emit('playerDied', { id: player.id, x: player.x, y: player.y });
-        delete players[player.id];
-        io.emit('removePlayer', player.id);
-    } else {
-        io.emit('updatePlayerPosition', player);
+        if (died) {
+            deadNums.add(player.num);
+            io.emit('playerDied', { id: player.id, x: player.x, y: player.y });
+            delete players[player.id];
+            io.emit('removePlayer', player.id);
+        } else {
+            io.emit('updatePlayerPosition', player);
+        }
     }
-}
 
-return (socket, playerNum) => {
-    const spawn = spawnPoints[playerNum];
-    players[socket.id] = new Player(socket.id, spawn.x, spawn.y, playerNum);
+    // Appelée si le lobby retire définitivement un joueur (timeout / leaveRoom)
+    function removeByNum(num) {
+        const p = Object.values(players).find((pl) => pl.num === num);
+        if (p) {
+            delete players[p.id];
+            io.emit('removePlayer', p.id);
+        }
+    }
 
-    socket.to(roomId).emit('newPlayer', players[socket.id]);
+    function attach(socket, playerNum) {
+        // --- Création ou reprise du joueur ---
+        const existing = Object.values(players).find((p) => p.num === playerNum);
+        if (existing) {
+            // Rechargement de page : même joueur, nouveau socket.id
+            const oldId = existing.id;
+            delete players[oldId];
+            existing.id = socket.id;
+            players[socket.id] = existing;
+            io.emit('removePlayer', oldId);
+            io.emit('newPlayer', existing);
+        } else if (!deadNums.has(playerNum)) {
+            const spawn = spawnPoints[playerNum];
+            players[socket.id] = new Player(socket.id, spawn.x, spawn.y, playerNum);
+            socket.to(roomId).emit('newPlayer', players[socket.id]);
+        }
 
-    socket.on('requestGameData', () => {
-        socket.emit('initGrid', gameGrid);
-        socket.emit('currentPlayers', players);
-        socket.emit('initBonuses', Object.values(bonuses));
-        socket.emit('playerStatsUpdated', players[socket.id]);
-    });
+        // --- Listeners (attachés à chaque nouveau socket) ---
+        socket.on('requestGameData', () => {
+            socket.emit('initGrid', gameGrid);
+            socket.emit('currentPlayers', players);
+            socket.emit('initBonuses', Object.values(bonuses));
+            // Rejoue les bombes déjà posées
+            for (const b of Object.values(bombs)) socket.emit('bombPlaced', b);
+            if (players[socket.id]) socket.emit('playerStatsUpdated', players[socket.id]);
+        });
 
-    socket.on('playerMove', (direction) => {
-        const player = players[socket.id];
-        if (!player) return;
+        socket.on('playerMove', (direction) => {
+            const player = players[socket.id];
+            if (!player || !player.alive) return;
 
-        const moveDelay = player.moveDelay || DEFAULT_MOVE_DELAY;
-        const now = Date.now();
-        if (player.lastMove && now - player.lastMove < moveDelay - 10) return;
+            const moveDelay = player.moveDelay || DEFAULT_MOVE_DELAY;
+            const now = Date.now();
+            if (player.lastMove && now - player.lastMove < moveDelay - 10) return;
 
-        let newX = player.x;
-        let newY = player.y;
+            let newX = player.x;
+            let newY = player.y;
 
-        if (direction === 'up') newY--;
-        else if (direction === 'down') newY++;
-        else if (direction === 'left') newX--;
-        else if (direction === 'right') newX++;
+            if (direction === 'up') newY--;
+            else if (direction === 'down') newY++;
+            else if (direction === 'left') newX--;
+            else if (direction === 'right') newX++;
+            else return;
 
-        // Empêche aussi d'entrer sur une case occupée par une bombe
-        const targetBombKey = `${newX},${newY}`;
-        if (
-            newY >= 0 && newY < gameGrid.length &&
-            newX >= 0 && newX < gameGrid[0].length &&
-            gameGrid[newY][newX] === 0 &&
-            !bombs[targetBombKey]
-        ) {
-            player.x = newX;
-            player.y = newY;
-            player.direction = direction;
-            player.lastMove = now;
+            // Empêche aussi d'entrer sur une case occupée par une bombe
+            const targetBombKey = `${newX},${newY}`;
+            if (
+                newY >= 0 && newY < gameGrid.length &&
+                newX >= 0 && newX < gameGrid[0].length &&
+                gameGrid[newY][newX] === 0 &&
+                !bombs[targetBombKey]
+            ) {
+                player.x = newX;
+                player.y = newY;
+                player.direction = direction;
+                player.lastMove = now;
 
-            //checks if touched another player
-            const otherPlayer = Object.values(players).find(
-                (p) => p.id !== player.id && p.alive && p.x === newX && p.y === newY
-            );
-    
-            if (otherPlayer) {
-                handlePlayerDeath(player, io);
+                //checks if touched another player
+                const otherPlayer = Object.values(players).find(
+                    (p) => p.id !== player.id && p.alive && p.x === newX && p.y === newY
+                );
+
+                if (otherPlayer) {
+                    handlePlayerDeath(player);
+                    return;
+                }
+
+                io.emit('updatePlayerPosition', player);
+
+                // Vérifie si un bonus se trouve sur cette case
+                const bonusKey = `${newX},${newY}`;
+                if (bonuses[bonusKey]) {
+                    const collectedBonus = bonuses[bonusKey];
+                    delete bonuses[bonusKey];
+                    player.applyBonus(collectedBonus.type);
+
+                    io.emit('bonusCollected', {
+                        id: collectedBonus.id,
+                        x: newX,
+                        y: newY,
+                        type: collectedBonus.type,
+                        playerId: player.id
+                    });
+
+                    socket.emit('playerStatsUpdated', {
+                        id: player.id,
+                        moveDelay: player.moveDelay,
+                        bombRange: player.bombRange,
+                        bombCooldown: player.bombCooldown,
+                        maxBombs: player.maxBombs
+                    });
+                }
+            }
+        });
+
+        socket.on('placeBomb', () => {
+            const player = players[socket.id];
+            if (!player || !player.alive) return;
+
+            const now = Date.now();
+            // Vérifie le temps de recharge entre deux poses de bombe
+            if (player.lastBombTime && now - player.lastBombTime < player.bombCooldown) {
                 return;
             }
 
-            io.emit('updatePlayerPosition', player);
+            if (player.activeBombs >= player.maxBombs) return;
 
-            // Vérifie si un bonus se trouve sur cette case
-            const bonusKey = `${newX},${newY}`;
-            if (bonuses[bonusKey]) {
-                const collectedBonus = bonuses[bonusKey];
-                delete bonuses[bonusKey];
-                player.applyBonus(collectedBonus.type);
+            const bx = Math.round(player.x);
+            const by = Math.round(player.y);
+            const key = `${bx},${by}`;
+            if (bombs[key]) return;
 
-                io.emit('bonusCollected', {
-                    id: collectedBonus.id,
-                    x: newX,
-                    y: newY,
-                    type: collectedBonus.type,
-                    playerId: player.id
-                });
+            player.activeBombs++;
+            player.lastBombTime = now;
 
-                socket.emit('playerStatsUpdated', {
-                    id: player.id,
-                    moveDelay: player.moveDelay,
-                    bombRange: player.bombRange,
-                    bombCooldown: player.bombCooldown,
-                    maxBombs: player.maxBombs
-                });
-            }
-        }
-    });
+            const bomb = { id: key, ownerId: player.id, x: bx, y: by, range: player.bombRange };
+            bombs[key] = bomb;
+            io.emit('bombPlaced', bomb);
 
-    socket.on('disconnect', () => {
-        console.log(`Joueur déconnecté : ${socket.id}`);
-        delete players[socket.id];
-        io.emit('removePlayer', socket.id);
-    });
+            setTimeout(() => {
+                delete bombs[key];
+                // Référence directe à l'objet joueur (son id peut avoir changé après un reload)
+                player.activeBombs = Math.max(0, player.activeBombs - 1);
 
-    socket.on('placeBomb', () => {
-        const player = players[socket.id];
-        if (!player) return;
+                const destroyedTiles = [];
+                const spawnedBonuses = [];
+                const flames = [{ x: bx, y: by, kind: 'center', dir: null }];
+                const directions = [
+                    { name: 'up', dx: 0, dy: -1 },
+                    { name: 'down', dx: 0, dy: 1 },
+                    { name: 'left', dx: -1, dy: 0 },
+                    { name: 'right', dx: 1, dy: 0 }
+                ];
 
-        const now = Date.now();
-        // Vérifie le temps de recharge entre deux poses de bombe
-        if (player.lastBombTime && now - player.lastBombTime < player.bombCooldown) {
-            return;
-        }
+                for (const { name, dx, dy } of directions) {
+                    for (let step = 1; step <= bomb.range; step++) {
+                        const tx = bx + dx * step;
+                        const ty = by + dy * step;
 
-        if (player.activeBombs >= player.maxBombs) return;
-
-        const bx = Math.round(player.x);
-        const by = Math.round(player.y);
-        const key = `${bx},${by}`;
-        if (bombs[key]) return;
-
-        player.activeBombs++;
-        player.lastBombTime = now;
-
-        const bomb = { id: key, ownerId: player.id, x: bx, y: by, range: player.bombRange };
-        bombs[key] = bomb;
-        io.emit('bombPlaced', bomb);
-
-        setTimeout(() => {
-            delete bombs[key];
-            if (players[player.id]) {
-                players[player.id].activeBombs--;
-            }
-
-            const destroyedTiles = [];
-            const spawnedBonuses = [];
-            const flames = [{ x: bx, y: by, kind: 'center', dir: null }];
-            const directions = [
-                { name: 'up', dx: 0, dy: -1 },
-                { name: 'down', dx: 0, dy: 1 },
-                { name: 'left', dx: -1, dy: 0 },
-                { name: 'right', dx: 1, dy: 0 }
-            ];
-
-            for (const { name, dx, dy } of directions) {
-                for (let step = 1; step <= bomb.range; step++) {
-                    const tx = bx + dx * step;
-                    const ty = by + dy * step;
-
-                    if (ty < 0 || ty >= gameGrid.length || tx < 0 || tx >= gameGrid[0].length) {
-                        break;
-                    }
-
-                    const tile = gameGrid[ty][tx];
-
-                    if (tile === 1) {
-                        break;
-                    }
-
-                    if (tile === 2) {
-                        gameGrid[ty][tx] = 0;
-                        destroyedTiles.push({ x: tx, y: ty, value: 0 });
-                        flames.push({ x: tx, y: ty, kind: 'end', dir: name });
-
-                        // Fait apparaître un bonus aléatoire si la case n'en a pas déjà un
-                        const bKey = `${tx},${ty}`;
-                        if (!bonuses[bKey] && Math.random() < BONUS_DROP_CHANCE) {
-                            const newBonus = {
-                                id: bKey,
-                                x: tx,
-                                y: ty,
-                                type: getRandomBonusType()
-                            };
-                            bonuses[bKey] = newBonus;
-                            spawnedBonuses.push(newBonus);
+                        if (ty < 0 || ty >= gameGrid.length || tx < 0 || tx >= gameGrid[0].length) {
+                            break;
                         }
-                        break;
+
+                        const tile = gameGrid[ty][tx];
+
+                        if (tile === 1) {
+                            break;
+                        }
+
+                        if (tile === 2) {
+                            gameGrid[ty][tx] = 0;
+                            destroyedTiles.push({ x: tx, y: ty, value: 0 });
+                            flames.push({ x: tx, y: ty, kind: 'end', dir: name });
+
+                            // Fait apparaître un bonus aléatoire si la case n'en a pas déjà un
+                            const bKey = `${tx},${ty}`;
+                            if (!bonuses[bKey] && Math.random() < BONUS_DROP_CHANCE) {
+                                const newBonus = {
+                                    id: bKey,
+                                    x: tx,
+                                    y: ty,
+                                    type: getRandomBonusType()
+                                };
+                                bonuses[bKey] = newBonus;
+                                spawnedBonuses.push(newBonus);
+                            }
+                            break;
+                        }
+
+                        // Si la flamme touche un bonus non ramassé, il est détruit
+                        const hitBonusKey = `${tx},${ty}`;
+                        if (bonuses[hitBonusKey]) {
+                            delete bonuses[hitBonusKey];
+                            io.emit('bonusDestroyed', { id: hitBonusKey });
+                        }
+
+                        const kind = step === bomb.range ? 'end' : 'side';
+                        flames.push({ x: tx, y: ty, kind, dir: name });
                     }
+                }
 
-                    // Si la flamme touche un bonus non ramassé, il est détruit
-                    const hitBonusKey = `${tx},${ty}`;
-                    if (bonuses[hitBonusKey]) {
-                        delete bonuses[hitBonusKey];
-                        io.emit('bonusDestroyed', { id: hitBonusKey });
+                const flameKeys = new Set(flames.map((f) => `${f.x},${f.y}`));
+                console.log('Blast tiles:', [...flameKeys], 'Players:', Object.values(players).map(p => ({
+                    id: p.id, x: p.x, y: p.y, alive: p.alive, lives: p.lives
+                })));
+
+                for (const p of Object.values(players)) {
+                    if (p.alive && flameKeys.has(`${p.x},${p.y}`)) {
+                        handlePlayerDeath(p);
                     }
-
-                    const kind = step === bomb.range ? 'end' : 'side';
-                    flames.push({ x: tx, y: ty, kind, dir: name });
                 }
-            }
 
-            const flameKeys = new Set(flames.map((f) => `${f.x},${f.y}`));
-            console.log('Blast tiles:', [...flameKeys], 'Players:', Object.values(players).map(p => ({
-                id: p.id, x: p.x, y: p.y, alive: p.alive, lives: p.lives
-            })));
+                io.emit('bombExploded', {
+                    id: key,
+                    x: bx,
+                    y: by,
+                    range: bomb.range,
+                    destroyedTiles,
+                    flames,
+                    spawnedBonuses
+                });
+            }, 3000);
+        });
 
-            for (const p of Object.values(players)) {
-                if (p.alive && flameKeys.has(`${p.x},${p.y}`)) {
-                    handlePlayerDeath(p, io);
-                }
-            }
+        // Pas de 'disconnect' ici : le lobby gère le délai de grâce
+        // et appelle removeByNum si le joueur ne revient pas.
+    }
 
-            io.emit('bombExploded', {
-                id: key,
-                x: bx,
-                y: by,
-                range: bomb.range,
-                destroyedTiles,
-                flames,
-                spawnedBonuses
-            });
-        }, 3000);
-    });
-};
+    attach.removeByNum = removeByNum;
+    return attach;
 }
 
 // --- Lobby ---
@@ -283,6 +309,7 @@ function addPlayer(room, name) {
 
 function removePlayer(room, player) {
     clearTimeout(player.timer);
+    if (room.game) room.game.removeByNum(player.num);
     room.players = room.players.filter(p => p !== player);
     if (room.players.length === 0) delete rooms[room.id];
     else sendLobby(room);
@@ -357,9 +384,8 @@ io.on('connection', (socket) => {
     });
 
     if (room.game) {
-        // pas de réapparition si on recharge la page en pleine partie
-        if (!me.spawned) room.game(socket, me.num);
-        me.spawned = true;
+        // à chaque (re)connexion en partie : reprise du joueur + listeners du nouveau socket
+        room.game(socket, me.num);
         return;
     }
 
@@ -380,7 +406,7 @@ io.on('connection', (socket) => {
     socket.on('leaveRoom', () => removePlayer(room, me));
 });
 
-await connectDB();  //attente de la connection à la BDD
+// await connectDB();  //attente de la connection à la BDD 
 
 server.listen(8080, () => {
     console.log('Serveur lancé sur http://localhost:8080');
