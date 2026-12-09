@@ -13,7 +13,7 @@ import { Server } from 'socket.io';
 import { createGrid } from './game/game.js';
 // import { connectDB } from './database/connection.js';       //connection BDD (désactivée pour l'instant)
 import Player from './game/player.js';
-// import PlayerModel from './database/models/PlayerModel.js'; //modèle de l'entité Player (désactivé)
+import PlayerModel from './database/models/PlayerModel.js'; //modèle de l'entité Player
 
 
 const DEFAULT_MOVE_DELAY = 150;
