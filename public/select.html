@@ -1,24 +1,47 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="fr">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Select</title>
     <link rel="stylesheet" href="style.css">
+    <script src="/socket.io/socket.io.js"></script>
 </head>
+
 <body>
-        <div class="select-container">
+    <div class="select-container">
         <div class="select-enter">
             <h2>enter a room</h2>
-            <input id="username" type="text" placeholder="username">
-            <input id="button-select-enter" type="text" placeholder="XXXXX">
-            <a href="waiting-room.html"><button id="select-join">join</button></a>
+            <input id="username-join" type="text" placeholder="username" maxlength="15">
+            <input id="button-select-enter" type="text" placeholder="XXXX" maxlength="4">
+            <button id="select-join">join</button>
         </div>
         <div class="select-create">
             <h2>create a room</h2>
-            <input id="username" type="text" placeholder="username">
-            <a href="waiting-room.html"><button id="select-create">create</button></a>
+            <input id="username-create" type="text" placeholder="username" maxlength="15">
+            <button id="select-create">create</button>
         </div>
     </div>
+    <p id="select-error"></p>
+
+    <script>
+        const socket = io();
+        const $ = (id) => document.getElementById(id);
+
+        // On change de page seulement si le serveur accepte
+        function enter(roomId, token) {
+            sessionStorage.setItem('roomId', roomId);
+            sessionStorage.setItem('token', token);
+            location.href = 'waiting-room.html';
+        }
+        socket.on('roomCreated', enter);
+        socket.on('roomJoined', enter);
+        socket.on('roomNotFound', () => $('select-error').textContent = 'Room introuvable');
+        socket.on('roomFull', () => $('select-error').textContent = 'Room pleine ou partie déjà lancée');
+
+        $('select-create').onclick = () => socket.emit('createRoom', $('username-create').value);
+        $('select-join').onclick = () =>
+            socket.emit('joinRoom', $('button-select-enter').value, $('username-join').value);
+    </script>
 </body>
 </html>
