@@ -376,38 +376,39 @@ io.on('connection', (socket) => {
     me.socketId = socket.id;
     socket.join(room.id);
 
-    socket.on('disconnect', () => {
-        if (me.socketId !== socket.id || !room.players.includes(me)) return;
-        me.socketId = null;
-        waitForPlayer(room, me);
+        socket.on('disconnect', () => {
+            if (me.socketId !== socket.id || !room.players.includes(me)) return;
+            me.socketId = null;
+            waitForPlayer(room, me);
+            sendLobby(room);
+        });
+
+
+        if (room.game) {
+            // à chaque (re)connexion en partie : reprise du joueur + listeners du nouveau socket
+            room.game(socket, me.num);
+            return;
+        }
+
+        socket.emit('yourNum', me.num);
         sendLobby(room);
+
+        socket.on('setReady', (ready) => {
+            me.ready = Boolean(ready);
+            sendLobby(room);
+        });
+
+        socket.on('startGame', () => {
+            if (room.game || me !== room.players[0] || !canStart(room)) return;
+            room.game = createGame(io.to(room.id), room.id);
+            io.to(room.id).emit('gameStarted');
+        });
+
+        socket.on('leaveRoom', () => removePlayer(room, me));
     });
 
-    if (room.game) {
-        // à chaque (re)connexion en partie : reprise du joueur + listeners du nouveau socket
-        room.game(socket, me.num);
-        return;
-    }
-
-    socket.emit('yourNum', me.num);
-    sendLobby(room);
-
-    socket.on('setReady', (ready) => {
-        me.ready = Boolean(ready);
-        sendLobby(room);
-    });
-
-    socket.on('startGame', () => {
-        if (room.game || me !== room.players[0] || !canStart(room)) return;
-        room.game = createGame(io.to(room.id), room.id);
-        io.to(room.id).emit('gameStarted');
-    });
-
-    socket.on('leaveRoom', () => removePlayer(room, me));
-});
-
+// await connectDB();  //attente de la connection à la BDD 
 
 server.listen(8080, () => {
     console.log('Serveur lancé sur http://localhost:8080');
 });
-// await connectDB();  //attente de la connection à la BDD 

@@ -12,8 +12,9 @@
     <header>
         <ul>
             <li><a href="menu.html">Menu</a></li>
-            <li>temps : 2:00</li>
+            <li id="timer-display">temps : 2:00</li>
             <li>score : 0</li>
+            <li id="lives">lives : 0</li>
         </ul>
     </header>
     <main>
@@ -23,6 +24,72 @@
 
     <script>
         const socket = io({ auth: { roomId: sessionStorage.getItem('roomId'), token: sessionStorage.getItem('token') } });
+        const timerEl = document.getElementById('timer-display');
+        const startBtn = document.getElementById('start-btn');
+        const lives = document.getElementById("lives");
+
+        let timerPhase = 'waiting'; // 'waiting' | 'active' | 'ended'
+        let roundEndsAt = null;
+        let clockOffsetMs = 0;
+
+        function formatClock(totalSeconds) {
+            const clamped = Math.max(0, Math.floor(totalSeconds));
+            const minutes = Math.floor(clamped / 60);
+            const seconds = clamped % 60;
+            return `${minutes}:${String(seconds).padStart(2, '0')}`;
+        }
+
+        function updateStartButton() {
+            if (!startBtn) return;
+            startBtn.disabled = timerPhase === 'active';
+        }
+
+        function renderTimerDisplay() {
+            if (!timerEl) return;
+
+            if (timerPhase === 'waiting' || !roundEndsAt) {
+                timerEl.textContent = 'temps : 2:00';
+                return;
+            }
+
+            const estimatedServerNow = Date.now() + clockOffsetMs;
+            const secondsLeft = Math.ceil(Math.max(0, roundEndsAt - estimatedServerNow) / 1000);
+            timerEl.textContent = `temps : ${formatClock(secondsLeft)}`;
+        }
+
+        function applyTimerPayload(data) {
+            if (!data) return;
+            if (typeof data.serverNow === 'number') {
+                clockOffsetMs = data.serverNow - Date.now();
+            }
+            if (data.phase) {
+                timerPhase = data.phase;
+            }
+            if (typeof data.endsAt === 'number') {
+                roundEndsAt = data.endsAt;
+            }
+            updateStartButton();
+            renderTimerDisplay();
+        }
+
+        if (startBtn) {
+            startBtn.addEventListener('click', () => {
+                socket.emit('startGame');
+            });
+        }
+
+        socket.on('timer:start', (data) => applyTimerPayload({ ...data, phase: 'active' }));
+        socket.on('timer:sync', (data) => applyTimerPayload(data));
+        socket.on('timer:tick', (data) => applyTimerPayload({ ...data, phase: 'active' }));
+        socket.on('round:end', () => {
+            timerPhase = 'ended';
+            roundEndsAt = null;
+            updateStartButton();
+            renderTimerDisplay();
+        });
+
+        setInterval(renderTimerDisplay, 200);
+
         socket.on('notInRoom', () => location.replace('select.html'));
 
         // Définition de la scène principale du jeu
@@ -152,6 +219,15 @@
                     if (data.id === socket.id) {
                         this.localPlayer = null;
                         this.showDeathPopup();
+                    }
+                });
+
+
+                socket.on('playerHurt', (data) => {
+                    const sprite = this.playerSprites[data.id];
+
+                    if (data.id === socket.id && livesEl && typeof data.lives === 'number') {
+                        livesEl.textContent = `lives : ${data.lives}`;
                     }
                 });
 
