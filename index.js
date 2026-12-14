@@ -455,6 +455,7 @@ function generateRoomId() {
             if (room.game || me !== room.players[0] || !canStart(room)) return;
             room.game = createGame(io.to(room.id), room.id);
             io.to(room.id).emit('gameStarted');
+            startMatchTimer(ROUND_DURATION_MS);
         });
 
         socket.on('leaveRoom', () => removePlayer(room, me));
