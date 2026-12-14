@@ -31,7 +31,7 @@ header ul li button {
 }
 
 body{
-    background-color: #f2f3ff ;
+    background-color: var(--main-background-color) ;
     margin: 0;
     padding: 0;
     flex-grow: 1;
@@ -124,6 +124,12 @@ li{
     text-align: center;
 }
 
+.menu-princess{
+    font-family: 'Mea Culpa';
+}
+/* MARCHE PAS */
+
+
 /*select*/
 .select-container{
     margin: auto;    
@@ -155,6 +161,7 @@ li{
 
 .wr-joueur{
     display: flex;
+    flex:1;
     flex-direction: column;
     text-align: center;
 }
@@ -235,3 +242,11 @@ input:checked + .slider {
     --case-color: #abcfc7;
     --case-border-color: #9f85b4;
 }
+
+@font-face {
+    font-family: 'Mea Culpa';
+    src: url(https://fonts.googleapis.com/css2?family=Mea+Culpa&display=swap);
+    font-weight: 400;
+    font-style: normal;
+}
+

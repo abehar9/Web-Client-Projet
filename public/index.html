@@ -91,6 +91,8 @@
 
         setInterval(renderTimerDisplay, 200);
         
+        const socket = io({ auth: { roomId: sessionStorage.getItem('roomId'), token: sessionStorage.getItem('token') } });
+        socket.on('notInRoom', () => location.replace('select.html'));
 
         // Définition de la scène principale du jeu
         class GameScene extends Phaser.Scene {

@@ -1,4 +1,4 @@
-function createGrid(width = 13, height = 13) {
+export function createGrid(width = 13, height = 13) {
     let grille = [];
 
     for (let y = 0; y < height; y++) {
@@ -21,4 +21,4 @@ function createGrid(width = 13, height = 13) {
     return grille;
 }
 
-module.exports = { createGrid };
+//module.exports = { createGrid };

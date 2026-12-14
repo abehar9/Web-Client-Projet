@@ -1,52 +1,96 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="fr">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="stylesheet" href="style.css">
+    <script src="/socket.io/socket.io.js"></script>
     <title>Waiting Room</title>
 </head>
 <body>
     <div class="wr-container">
+        <h2>Room : <span id="wr-code"></span></h2>
         <div class="wr-joueurs">
             <div class="wr-joueur">
-                <div class="wr-joueur-avatar"><img src="Page_Elements/Score_Head_Clover.png" alt="avatar du joueur"></div>
-                <h2>username</h2>
-                <label class="wr-switch">
-                    <input type="checkbox">
-                    <span class="slider round"></span>
-                </label>
-            </div>
-                    <div class="wr-joueur">
                 <div class="wr-joueur-avatar"><img src="Page_Elements/Score_Head_Flora.png" alt="avatar du joueur"></div>
-                <h2>username</h2>
+                <h2>en attente...</h2>
                 <label class="wr-switch">
-                    <input type="checkbox">
+                    <input type="checkbox" disabled>
                     <span class="slider round"></span>
                 </label>
             </div>
-                    <div class="wr-joueur">
+            <div class="wr-joueur">
+                <div class="wr-joueur-avatar"><img src="Page_Elements/Score_Head_Clover.png" alt="avatar du joueur"></div>
+                <h2>en attente...</h2>
+                <label class="wr-switch">
+                    <input type="checkbox" disabled>
+                    <span class="slider round"></span>
+                </label>
+            </div>
+            <div class="wr-joueur">
                 <div class="wr-joueur-avatar"><img src="Page_Elements/Score_Head_Ivy.png" alt="avatar du joueur"></div>
-                <h2>username</h2>
+                <h2>en attente...</h2>
                 <label class="wr-switch">
-                    <input type="checkbox">
+                    <input type="checkbox" disabled>
                     <span class="slider round"></span>
                 </label>
             </div>
-                    <div class="wr-joueur">
+            <div class="wr-joueur">
                 <div class="wr-joueur-avatar"><img src="Page_Elements/Score_Head_Moon.png" alt="avatar du joueur"></div>
-                <h2>username</h2>
+                <h2>en attente...</h2>
                 <label class="wr-switch">
-                    <input type="checkbox">
+                    <input type="checkbox" disabled>
                     <span class="slider round"></span>
                 </label>
             </div>
         </div>
         <div class="wr-buttons">
-            <a href="index.html"><button id="wr-button-start">lancer partie</button></a>
-            <!-- QUE LE J1 PEUT LANCER -->
-            <a href="select.html"><button id="wr-button-leave">quitter la partie</button></a>
+            <button id="wr-button-start" hidden disabled>lancer partie</button>
+            <button id="wr-button-leave">quitter la partie</button>
         </div>
     </div>
+
+    <script>
+        const socket = io({ auth: { roomId: sessionStorage.getItem('roomId'), token: sessionStorage.getItem('token') } });
+        const cards = document.querySelectorAll('.wr-joueur');
+        const startButton = document.getElementById('wr-button-start');
+        let myNum = null;
+
+        socket.on('notInRoom', () => location.replace('select.html'));
+        socket.on('yourNum', (num) => myNum = num);
+
+        socket.on('lobbyUpdate', (lobby) => {
+            document.getElementById('wr-code').textContent = lobby.id;
+
+            cards.forEach((card, num) => {
+                const player = lobby.players.find((p) => p.num === num);
+                const checkbox = card.querySelector('input');
+                let label = 'en attente...';
+                //affichage du nom du joueur, avec indication si c'est le leader ou si c'est toi
+                if (player) label = player.name + (num === lobby.hostNum ? ' (leader) ' : '') + (num === myNum ? ' (toi)' : '');
+
+                card.querySelector('h2').textContent = label;
+                checkbox.checked = Boolean(player && player.ready);
+                checkbox.disabled = num !== myNum; // on ne peut cocher que son switch
+            });
+
+            startButton.hidden = myNum !== lobby.hostNum;
+            startButton.disabled = !lobby.canStart;
+        });
+
+        cards.forEach((card) => {
+            card.querySelector('input').onchange = (e) => socket.emit('setReady', e.target.checked);
+        });
+
+        startButton.onclick = () => socket.emit('startGame');
+
+        document.getElementById('wr-button-leave').onclick = () => {
+            socket.emit('leaveRoom');
+            sessionStorage.clear();
+            location.href = 'select.html';
+        };
+
+        socket.on('gameStarted', () => location.href = 'index.html');
+    </script>
 </body>
 </html>
