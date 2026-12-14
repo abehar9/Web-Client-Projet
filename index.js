@@ -1,24 +1,14 @@
-// const express = require('express');
-// const http = require('http');
-// const { Server } = require('socket.io');
-// const { createGrid } = require('./game/game.js');
-// const Player = require('./game/player.js');
-
-// On passe en import (recommendantion du prof) -- pour être uniforme avec l'insertion de la base de données 
-//J'ai gardé le reste au cas où il y a un problème
 import express from 'express';
 import http from 'http';
-import { randomUUID } from 'crypto';                        // pour les jetons des joueurs
+import { randomUUID } from 'crypto';
 import { Server } from 'socket.io';
 import { createGrid } from './game/game.js';
-// import { connectDB } from './database/connection.js';       //connection BDD (désactivée pour l'instant)
 import Player from './game/player.js';
-import PlayerModel from './database/models/PlayerModel.js'; //modèle de l'entité Player
-
 
 const DEFAULT_MOVE_DELAY = 150;
 const BONUS_DROP_CHANCE = 0.35;
 const BONUS_TYPES = ['speed', 'range', 'bomb_cooldown'];
+const ROUND_DURATION_MS = 2 * 60 * 1000; // 2 minutes
 
 const app = express();
 const server = http.createServer(app);
@@ -28,7 +18,6 @@ app.use(express.static('public'));
 
 const GRID_WIDTH = 13;
 const GRID_HEIGHT = 13;
-//4 spawn pour chacun des 4 joueurs
 const spawnPoints = [
     { x: 1, y: 1 },
     { x: GRID_WIDTH - 2, y: GRID_HEIGHT - 2 },
@@ -36,7 +25,7 @@ const spawnPoints = [
     { x: 1, y: GRID_HEIGHT - 2 }
 ];
 
-const MAX_PLAYERS = spawnPoints.length; //4
+const MAX_PLAYERS = spawnPoints.length;
 
 function getRandomBonusType() {
     const idx = Math.floor(Math.random() * BONUS_TYPES.length);
@@ -47,18 +36,42 @@ const rooms = {};
 function generateRoomId() {
     let code;
     do {
-        code = Math.floor(1000+Math.random() * 9000); // Génère un nombre aléatoire entre 1000 et 9999
-    } while (rooms[code]); // Vérifie que le code n'est pas déjà utilisé
+        code = Math.floor(1000 + Math.random() * 9000);
+    } while (rooms[code]);
     return code;
 }
 
-// --- Une partie par room : ici "io" n'envoie qu'aux joueurs de la room ---
-function createGame(io, roomId) {
+// --- Une partie par room ---
+function createGame(room) {
+    const roomId = room.id;
+    const roomIo = io.to(roomId); // N'émet QU'AUX joueurs de cette room
     const gameGrid = createGrid(GRID_WIDTH, GRID_HEIGHT);
-    const players = {};         // key: socket.id courant
-    const deadNums = new Set(); // numéros de joueurs morts (pas de réapparition au reload)
-    const bombs = {};           // key: `${gridX},${gridY}`
-    const bonuses = {};         // key: `${gridX},${gridY}` -> { id, x, y, type }
+    const players = {};
+    const deadNums = new Set();
+    const bombs = {};
+    const bonuses = {};
+
+    // Gestion du chrono de la manche
+    let endsAt = Date.now() + ROUND_DURATION_MS;
+    let phase = 'active';
+
+    roomIo.emit('timer:start', { serverNow: Date.now(), endsAt });
+
+    const tickInterval = setInterval(() => {
+        if (phase !== 'active') return;
+        const now = Date.now();
+        if (now >= endsAt) {
+            phase = 'ended';
+            clearInterval(tickInterval);
+            roomIo.emit('round:end');
+        } else {
+            roomIo.emit('timer:tick', { serverNow: now, endsAt });
+        }
+    }, 1000);
+
+    function cleanup() {
+        clearInterval(tickInterval);
+    }
 
     function handlePlayerDeath(player) {
         if (!player || !player.alive) return;
@@ -68,51 +81,55 @@ function createGame(io, roomId) {
 
         if (died) {
             deadNums.add(player.num);
-            io.emit('playerDied', { id: player.id, x: player.x, y: player.y });
+            roomIo.emit('playerDied', { id: player.id, x: player.x, y: player.y });
             delete players[player.id];
-            io.emit('removePlayer', player.id);
+            roomIo.emit('removePlayer', player.id);
         } else {
-            io.emit('updatePlayerPosition', player);
+            // Envoie la mise à jour des vies au client
+            roomIo.emit('playerHurt', { id: player.id, lives: player.lives });
+            roomIo.emit('updatePlayerPosition', player);
         }
     }
 
-    // Appelée si le lobby retire définitivement un joueur (timeout / leaveRoom)
     function removeByNum(num) {
         const p = Object.values(players).find((pl) => pl.num === num);
         if (p) {
             delete players[p.id];
-            io.emit('removePlayer', p.id);
+            roomIo.emit('removePlayer', p.id);
         }
     }
 
     function attach(socket, playerNum) {
-        // --- Création ou reprise du joueur ---
         const existing = Object.values(players).find((p) => p.num === playerNum);
         if (existing) {
-            // Rechargement de page : même joueur, nouveau socket.id
             const oldId = existing.id;
             delete players[oldId];
             existing.id = socket.id;
             players[socket.id] = existing;
-            io.emit('removePlayer', oldId);
-            io.emit('newPlayer', existing);
+            roomIo.emit('removePlayer', oldId);
+            roomIo.emit('newPlayer', existing);
         } else if (!deadNums.has(playerNum)) {
             const spawn = spawnPoints[playerNum];
             players[socket.id] = new Player(socket.id, spawn.x, spawn.y, playerNum);
             socket.to(roomId).emit('newPlayer', players[socket.id]);
         }
 
-        // --- Listeners (attachés à chaque nouveau socket) ---
         socket.on('requestGameData', () => {
             socket.emit('initGrid', gameGrid);
             socket.emit('currentPlayers', players);
             socket.emit('initBonuses', Object.values(bonuses));
-            // Rejoue les bombes déjà posées
+            socket.emit('timer:sync', { serverNow: Date.now(), endsAt, phase });
+
             for (const b of Object.values(bombs)) socket.emit('bombPlaced', b);
-            if (players[socket.id]) socket.emit('playerStatsUpdated', players[socket.id]);
+            if (players[socket.id]) {
+                socket.emit('playerStatsUpdated', players[socket.id]);
+                // Initialise l'affichage des vies au démarrage
+                socket.emit('playerHurt', { id: socket.id, lives: players[socket.id].lives });
+            }
         });
 
         socket.on('playerMove', (direction) => {
+            if (phase !== 'active') return;
             const player = players[socket.id];
             if (!player || !player.alive) return;
 
@@ -129,7 +146,6 @@ function createGame(io, roomId) {
             else if (direction === 'right') newX++;
             else return;
 
-            // Empêche aussi d'entrer sur une case occupée par une bombe
             const targetBombKey = `${newX},${newY}`;
             if (
                 newY >= 0 && newY < gameGrid.length &&
@@ -142,7 +158,6 @@ function createGame(io, roomId) {
                 player.direction = direction;
                 player.lastMove = now;
 
-                //checks if touched another player
                 const otherPlayer = Object.values(players).find(
                     (p) => p.id !== player.id && p.alive && p.x === newX && p.y === newY
                 );
@@ -152,16 +167,15 @@ function createGame(io, roomId) {
                     return;
                 }
 
-                io.emit('updatePlayerPosition', player);
+                roomIo.emit('updatePlayerPosition', player);
 
-                // Vérifie si un bonus se trouve sur cette case
                 const bonusKey = `${newX},${newY}`;
                 if (bonuses[bonusKey]) {
                     const collectedBonus = bonuses[bonusKey];
                     delete bonuses[bonusKey];
                     player.applyBonus(collectedBonus.type);
 
-                    io.emit('bonusCollected', {
+                    roomIo.emit('bonusCollected', {
                         id: collectedBonus.id,
                         x: newX,
                         y: newY,
@@ -181,11 +195,11 @@ function createGame(io, roomId) {
         });
 
         socket.on('placeBomb', () => {
+            if (phase !== 'active') return;
             const player = players[socket.id];
             if (!player || !player.alive) return;
 
             const now = Date.now();
-            // Vérifie le temps de recharge entre deux poses de bombe
             if (player.lastBombTime && now - player.lastBombTime < player.bombCooldown) {
                 return;
             }
@@ -202,11 +216,10 @@ function createGame(io, roomId) {
 
             const bomb = { id: key, ownerId: player.id, x: bx, y: by, range: player.bombRange };
             bombs[key] = bomb;
-            io.emit('bombPlaced', bomb);
+            roomIo.emit('bombPlaced', bomb);
 
             setTimeout(() => {
                 delete bombs[key];
-                // Référence directe à l'objet joueur (son id peut avoir changé après un reload)
                 player.activeBombs = Math.max(0, player.activeBombs - 1);
 
                 const destroyedTiles = [];
@@ -229,17 +242,13 @@ function createGame(io, roomId) {
                         }
 
                         const tile = gameGrid[ty][tx];
-
-                        if (tile === 1) {
-                            break;
-                        }
+                        if (tile === 1) break;
 
                         if (tile === 2) {
                             gameGrid[ty][tx] = 0;
                             destroyedTiles.push({ x: tx, y: ty, value: 0 });
                             flames.push({ x: tx, y: ty, kind: 'end', dir: name });
 
-                            // Fait apparaître un bonus aléatoire si la case n'en a pas déjà un
                             const bKey = `${tx},${ty}`;
                             if (!bonuses[bKey] && Math.random() < BONUS_DROP_CHANCE) {
                                 const newBonus = {
@@ -254,11 +263,10 @@ function createGame(io, roomId) {
                             break;
                         }
 
-                        // Si la flamme touche un bonus non ramassé, il est détruit
                         const hitBonusKey = `${tx},${ty}`;
                         if (bonuses[hitBonusKey]) {
                             delete bonuses[hitBonusKey];
-                            io.emit('bonusDestroyed', { id: hitBonusKey });
+                            roomIo.emit('bonusDestroyed', { id: hitBonusKey });
                         }
 
                         const kind = step === bomb.range ? 'end' : 'side';
@@ -267,17 +275,13 @@ function createGame(io, roomId) {
                 }
 
                 const flameKeys = new Set(flames.map((f) => `${f.x},${f.y}`));
-                console.log('Blast tiles:', [...flameKeys], 'Players:', Object.values(players).map(p => ({
-                    id: p.id, x: p.x, y: p.y, alive: p.alive, lives: p.lives
-                })));
-
                 for (const p of Object.values(players)) {
                     if (p.alive && flameKeys.has(`${p.x},${p.y}`)) {
                         handlePlayerDeath(p);
                     }
                 }
 
-                io.emit('bombExploded', {
+                roomIo.emit('bombExploded', {
                     id: key,
                     x: bx,
                     y: by,
@@ -288,12 +292,10 @@ function createGame(io, roomId) {
                 });
             }, 3000);
         });
-
-        // Pas de 'disconnect' ici : le lobby gère le délai de grâce
-        // et appelle removeByNum si le joueur ne revient pas.
     }
 
     attach.removeByNum = removeByNum;
+    attach.cleanup = cleanup;
     return attach;
 }
 
@@ -311,11 +313,14 @@ function removePlayer(room, player) {
     clearTimeout(player.timer);
     if (room.game) room.game.removeByNum(player.num);
     room.players = room.players.filter(p => p !== player);
-    if (room.players.length === 0) delete rooms[room.id];
-    else sendLobby(room);
+    if (room.players.length === 0) {
+        if (room.game) room.game.cleanup();
+        delete rooms[room.id];
+    } else {
+        sendLobby(room);
+    }
 }
 
-// Changer de page coupe le socket : on laisse le temps au joueur de revenir
 function waitForPlayer(room, player) {
     clearTimeout(player.timer);
     player.timer = setTimeout(() => removePlayer(room, player), room.game ? 60000 : 15000);
@@ -330,20 +335,18 @@ function sendLobby(room) {
     io.to(room.id).emit('lobbyUpdate', {
         id: room.id,
         canStart: canStart(room),
-        hostNum: room.players[0].num, // le J1 = le premier de la liste
+        hostNum: room.players[0].num,
         players: room.players.map(({ num, name, ready }) => ({ num, name, ready }))
     });
 }
 
 io.on('connection', (socket) => {
-    //creation room
     socket.on('createRoom', (name) => {
         const roomId = generateRoomId();
         rooms[roomId] = { id: roomId, players: [] };
         socket.emit('roomCreated', roomId, addPlayer(rooms[roomId], name));
     });
 
-    //join room
     socket.on('joinRoom', (roomId, name) => {
         const id = Number(roomId);
         const room = rooms[id];
@@ -361,11 +364,8 @@ io.on('connection', (socket) => {
         socket.emit('roomJoined', id, addPlayer(room, name));
     });
 
-    console.log(`Joueur connecté : ${socket.id}`);
-
-    // Salle d'attente et jeu : on reconnaît le joueur grâce à son jeton
     const { roomId, token } = socket.handshake.auth;
-    const room = rooms[roomId];
+    const room = rooms[Number(roomId)];
     const me = room && room.players.find(p => p.token === token);
     if (!me) {
         if ('token' in socket.handshake.auth) socket.emit('notInRoom');
@@ -376,39 +376,34 @@ io.on('connection', (socket) => {
     me.socketId = socket.id;
     socket.join(room.id);
 
-        socket.on('disconnect', () => {
-            if (me.socketId !== socket.id || !room.players.includes(me)) return;
-            me.socketId = null;
-            waitForPlayer(room, me);
-            sendLobby(room);
-        });
-
-
-        if (room.game) {
-            // à chaque (re)connexion en partie : reprise du joueur + listeners du nouveau socket
-            room.game(socket, me.num);
-            return;
-        }
-
-        socket.emit('yourNum', me.num);
+    socket.on('disconnect', () => {
+        if (me.socketId !== socket.id || !room.players.includes(me)) return;
+        me.socketId = null;
+        waitForPlayer(room, me);
         sendLobby(room);
-
-        socket.on('setReady', (ready) => {
-            me.ready = Boolean(ready);
-            sendLobby(room);
-        });
-
-        socket.on('startGame', () => {
-            if (room.game || me !== room.players[0] || !canStart(room)) return;
-            room.game = createGame(io.to(room.id), room.id);
-            io.to(room.id).emit('gameStarted');
-            startMatchTimer(ROUND_DURATION_MS);
-        });
-
-        socket.on('leaveRoom', () => removePlayer(room, me));
     });
 
-// await connectDB();  //attente de la connection à la BDD 
+    if (room.game) {
+        room.game(socket, me.num);
+        return;
+    }
+
+    socket.emit('yourNum', me.num);
+    sendLobby(room);
+
+    socket.on('setReady', (ready) => {
+        me.ready = Boolean(ready);
+        sendLobby(room);
+    });
+
+    socket.on('startGame', () => {
+        if (room.game || me !== room.players[0] || !canStart(room)) return;
+        room.game = createGame(room);
+        io.to(room.id).emit('gameStarted');
+    });
+
+    socket.on('leaveRoom', () => removePlayer(room, me));
+});
 
 server.listen(8080, () => {
     console.log('Serveur lancé sur http://localhost:8080');
