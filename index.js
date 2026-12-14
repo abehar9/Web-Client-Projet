@@ -20,6 +20,7 @@ const gameGrid = createGrid(GRID_WIDTH, GRID_HEIGHT);
 const players = {};
 const bombs = {};   // key: `${gridX},${gridY}`
 const bonuses = {}; // key: `${gridX},${gridY}` -> { id, x, y, type }
+const ROUND_DURATION_MS = 120_000; // 2:00
 
 const spawnPoints = [
     { x: 1, y: 1 },
@@ -30,10 +31,59 @@ const spawnPoints = [
 
 const MAX_PLAYERS = spawnPoints.length;
 
+const matchTimer = {
+    phase: 'waiting', // 'waiting' | 'active' | 'ended'
+    endsAt: null,
+    intervalId: null
+};
+
+function stopMatchTimer() {
+    if (matchTimer.intervalId) {
+        clearInterval(matchTimer.intervalId);
+        matchTimer.intervalId = null;
+    }
+}
+
+function startMatchTimer(durationMs = ROUND_DURATION_MS) {
+    stopMatchTimer();
+
+    matchTimer.phase = 'active';
+    matchTimer.endsAt = Date.now() + durationMs;
+
+    io.emit('timer:start', {
+        phase: matchTimer.phase,
+        endsAt: matchTimer.endsAt,
+        serverNow: Date.now()
+    });
+
+    matchTimer.intervalId = setInterval(() => {
+        const remainingMs = Math.max(0, matchTimer.endsAt - Date.now());
+
+        io.emit('timer:tick', {
+            remainingMs,
+            endsAt: matchTimer.endsAt,
+            serverNow: Date.now()
+        });
+
+        if (remainingMs <= 0) {
+            stopMatchTimer();
+            matchTimer.phase = 'ended';
+            io.emit('round:end', {
+                reason: 'timeout'
+            });
+        }
+    }, 1000);
+}
+
 function getRandomBonusType() {
     const idx = Math.floor(Math.random() * BONUS_TYPES.length);
     return BONUS_TYPES[idx];
 }
+
+
+
+
+
 
 io.on('connection', (socket) => {
     console.log(`Joueur connecté : ${socket.id}`);
@@ -61,7 +111,24 @@ io.on('connection', (socket) => {
         socket.emit('initGrid', gameGrid);
         socket.emit('currentPlayers', players);
         socket.emit('initBonuses', Object.values(bonuses));
-        socket.emit('playerStatsUpdated', players[socket.id]);
+        socket.emit('playerStatsUpdated', {
+            id: players[socket.id].id,
+            lives: players[socket.id].lives,
+            moveDelay: players[socket.id].moveDelay,
+            bombRange: players[socket.id].bombRange,
+            bombCooldown: players[socket.id].bombCooldown,
+            maxBombs: players[socket.id].maxBombs
+        });
+    });
+
+    socket.on('startGame', () => {
+        const player = players[socket.id];
+        if (!player) return;
+    
+        // Only start if currently waiting or ended (prevents accidental reset mid-round)
+        if (matchTimer.phase === 'active') return;
+    
+        startMatchTimer(ROUND_DURATION_MS);
     });
 
     socket.on('playerMove', (direction) => {
@@ -259,6 +326,12 @@ function handlePlayerDeath(player, io) {
         delete players[player.id];
         io.emit('removePlayer', player.id);
     } else {
+        io.emit('playerHurt', {
+            id: player.id,
+            x: player.x,
+            y: player.y,
+            lives: player.lives
+        });
         io.emit('updatePlayerPosition', player);
     }
 }
