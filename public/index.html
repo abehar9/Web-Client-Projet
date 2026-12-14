@@ -69,6 +69,9 @@
                 this.load.image('explosion_center', '/Sprite_Elements/Explosion00.png');
                 this.load.image('explosion_side', '/Sprite_Elements/Explosion01.png');
                 this.load.image('explosion_end', '/Sprite_Elements/Explosion02.png');
+                this.load.image('bonus_cd', '/Sprite_Elements/Bonus_cooldown.png');
+                this.load.image('bonus_speed', '/Sprite_Elements/Bonus_speed.png');
+                this.load.image('bonus_range', '/Sprite_Elements/Bonus_range.png');
             }
 
             create() {
@@ -315,35 +318,30 @@
             }
 
             createBonusSprite(bonus) {
-                if (!bonus || this.bonusSprites[bonus.id]) return;
+            if (!bonus || this.bonusSprites[bonus.id]) return;
 
-                const px = bonus.x * this.tileSize + this.tileSize / 2;
-                const py = bonus.y * this.tileSize + this.tileSize / 2;
+            const px = bonus.x * this.tileSize + this.tileSize / 2;
+            const py = bonus.y * this.tileSize + this.tileSize / 2;
 
-                // Couleur et lettre distinctives par type de bonus :
-                // 'speed' (Vitesse) = jaune, 'range' (Portée) = rouge/orange, 'bomb_cooldown' (Temps de pose) = bleu
-                const styles = {
-                    speed: { color: 0xf5c518, label: 'V' },
-                    range: { color: 0xe84828, label: 'R' },
-                    bomb_cooldown: { color: 0x2b8cbe, label: 'T' }
-                };
-                const style = styles[bonus.type] || { color: 0xffffff, label: '+' };
+            // Clés de texture chargées dans preload() selon le type de bonus :
+            // 'speed' (Vitesse) -> 'bonus_speed'
+            // 'range' (Portée) -> 'bonus_range'
+            // 'bomb_cooldown' (Temps de pose) -> 'bonus_cd'
+            const textures = {
+                speed: 'bonus_speed',
+                range: 'bonus_range',
+                bomb_cooldown: 'bonus_cd'
+            };
 
-                const container = this.add.container(px, py);
-                container.setDepth(4);
+            const textureKey = textures[bonus.type];
+            if (!textureKey || !this.textures.exists(textureKey)) return;
 
-                const badge = this.add.circle(0, 0, this.tileSize * 0.32, style.color, 1);
-                badge.setStrokeStyle(2, 0x1e242b);
+            const sprite = this.add.sprite(px, py, textureKey);
+            sprite.setDisplaySize(this.tileSize - 10, this.tileSize - 10);
+            sprite.setDepth(4);
 
-                const text = this.add.text(0, 0, style.label, {
-                    fontSize: '15px',
-                    fontStyle: 'bold',
-                    color: '#ffffff'
-                }).setOrigin(0.5);
-
-                container.add([badge, text]);
-                this.bonusSprites[bonus.id] = container;
-            }
+            this.bonusSprites[bonus.id] = sprite;
+        }
 
             removeBonusSprite(id) {
                 if (this.bonusSprites[id]) {

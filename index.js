@@ -406,8 +406,8 @@ io.on('connection', (socket) => {
     socket.on('leaveRoom', () => removePlayer(room, me));
 });
 
-// await connectDB();  //attente de la connection à la BDD 
 
 server.listen(8080, () => {
     console.log('Serveur lancé sur http://localhost:8080');
 });
+// await connectDB();  //attente de la connection à la BDD 
