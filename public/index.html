@@ -15,7 +15,6 @@
             <li id="timer-display">temps : 2:00</li>
             <li>score : 0</li>
             <li id="lives">lives : 0</li>
-            <li><button id="start-btn" type="button">Start</button></li>
         </ul>
     </header>
     <main>
@@ -24,7 +23,7 @@
     </main>
 
     <script>
-        const socket = io();
+        const socket = io({ auth: { roomId: sessionStorage.getItem('roomId'), token: sessionStorage.getItem('token') } });
         const timerEl = document.getElementById('timer-display');
         const startBtn = document.getElementById('start-btn');
         const lives = document.getElementById("lives");
@@ -90,8 +89,7 @@
         });
 
         setInterval(renderTimerDisplay, 200);
-        
-        const socket = io({ auth: { roomId: sessionStorage.getItem('roomId'), token: sessionStorage.getItem('token') } });
+
         socket.on('notInRoom', () => location.replace('select.html'));
 
         // Définition de la scène principale du jeu
