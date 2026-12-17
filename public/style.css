@@ -101,7 +101,9 @@ li{
 
 .menu-container{
     display: flex;
-    margin: auto;
+    align-items: flex-start;
+    margin: 0 auto;       /* Replaces margin: auto so vertical spacing behaves predictably */
+    padding-top: 40px;
     width: 80%;
     justify-content: center;
 }
@@ -110,12 +112,40 @@ li{
     display: flex;
     flex-direction: column;
     justify-content: center;
+    gap: 5px;
     margin: auto;
     text-align: center;
 }
 
+.menu-buttons button {
+    width: 240px;
+    font-size: 1.3rem;      /* Makes the text inside the button larger */
+    padding: 10px 36px;     /* Increases the overall button size (top/bottom, left/right) */
+    border-radius: 30px;
+    background-color: #F8A659;
+    cursor: pointer;
+}
+
+.menu-buttons {
+    margin-top: -30px;
+}
+
 .menu-princess{
     font-family: 'Mea Culpa';
+}
+
+.menu-text {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    margin-top: -10px;
+}
+
+.menu-text img{
+    width: 600px; /* Change this to whatever size you want */
+    height: auto;
+
 }
 /* MARCHE PAS */
 
@@ -124,6 +154,33 @@ li{
 .select-container{
     margin: auto;    
     width: 80%;
+
+}
+
+.select-container button{
+    width: 200px;
+    font-size: 1rem;      /* Makes the text inside the button larger */
+    padding: 5px 36px;     /* Increases the overall button size (top/bottom, left/right) */
+    border-radius: 30px;
+    background-color: #7a7fa7;
+    cursor: pointer;
+
+}
+
+.select-enter input,
+.select-create input {        /* Adjust to make them wider */
+    padding: 2px 14px;   /* Increases height and inner spacing */
+    font-size: 1.05rem;   /* Makes the typed text and placeholder slightly bigger */
+    border-radius: 8px;   /* Optional: slightly rounded corners */
+}
+
+
+#select-join,
+#select-create {
+    display: block;
+    margin: 0 auto;
+    margin-top: 20px;
+    margin-bottom: 30px;
 
 }
 
@@ -221,6 +278,87 @@ input:checked + .slider {
   border-radius: 50%;
 }
 
+/* Center everything inside each player card */
+.wr-joueur {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+}
+
+.wr-joueur-avatar img {
+    display: block;
+    margin: 0 auto;
+}
+
+/* Row holding the label and slider centered together */
+.wr-ready-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 8px;
+}
+
+.wr-switch-label {
+    font-size: 1rem;
+    font-weight: bold;
+}
+
+/* Toggle switch container */
+.wr-switch {
+    position: relative;
+    display: inline-block;
+    width: 56px;
+    height: 30px;
+}
+
+.wr-switch input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+}
+
+/* The slider track */
+.slider {
+    position: absolute;
+    cursor: pointer;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background-color: #ff2222;
+    transition: 0.4s;
+}
+
+/* The sliding circle (thumb) */
+.slider:before {
+    position: absolute;
+    content: "";
+    height: 22px;
+    width: 22px;
+    left: 4px;
+    bottom: 4px;
+    background-color: #ffffff;
+    transition: 0.4s;
+}
+
+input:checked + .slider {
+    background-color: #36f321;
+}
+
+input:checked + .slider:before {
+    transform: translateX(26px);
+}
+
+/* Rounded sliders */
+.slider.round {
+    border-radius: 30px;
+}
+
+.slider.round:before {
+    border-radius: 50%;
+}
 
 /* couleurs à changer ici, sachant que les blocks auront leurs images */
 :root { 
