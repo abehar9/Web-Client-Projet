@@ -9,6 +9,8 @@ const DEFAULT_MOVE_DELAY = 150;
 const BONUS_DROP_CHANCE = 0.35;
 const BONUS_TYPES = ['speed', 'range', 'bomb_cooldown'];
 const ROUND_DURATION_MS = 2 * 60 * 1000; // 2 minutes
+const MAX_ROUNDS = 3;
+const INTERMISSION_MS = 4000; // Pause de 4s entre deux manches
 
 const app = express();
 const server = http.createServer(app);
@@ -41,36 +43,187 @@ function generateRoomId() {
     return code;
 }
 
-// --- Une partie par room ---
-function createGame(room) {
+// --- Boucle de match (3 parties) ---
+function startMatch(room) {
+    const scores = {};
+    for (const p of room.players) {
+        scores[p.num] = 0;
+    }
+
+    room.match = {
+        round: 1,
+        maxRounds: MAX_ROUNDS,
+        scores,
+        intermissionTimer: null
+    };
+
+    function clearIntermission() {
+        if (room.match && room.match.intermissionTimer) {
+            clearTimeout(room.match.intermissionTimer);
+            room.match.intermissionTimer = null;
+        }
+    }
+
+    function attachConnectedPlayersToCurrentGame() {
+        if (!room.game) return;
+        for (const lobbyPlayer of room.players) {
+            if (lobbyPlayer.socketId) {
+                const sock = io.sockets.sockets.get(lobbyPlayer.socketId);
+                if (sock) {
+                    room.game(sock, lobbyPlayer.num);
+                    sock.emit('requestGameData');
+                }
+            }
+        }
+    }
+
+    function handleRoundEnd({ winnerNum }) {
+        if (!room.match) return;
+
+        if (room.game) {
+            room.game.cleanup();
+            room.game = null;
+        }
+
+        if (winnerNum !== null && winnerNum !== undefined) {
+            room.match.scores[winnerNum] = (room.match.scores[winnerNum] || 0) + 1;
+        }
+
+        const currentRound = room.match.round;
+        const maxRounds = room.match.maxRounds;
+        const currentScores = { ...room.match.scores };
+
+        if (currentRound < maxRounds) {
+            room.match.round += 1;
+            io.to(room.id).emit('match:intermission', {
+                nextRound: room.match.round,
+                maxRounds,
+                scores: currentScores,
+                durationMs: INTERMISSION_MS
+            });
+
+            clearIntermission();
+            room.match.intermissionTimer = setTimeout(() => {
+                if (!rooms[room.id] || !room.match) return;
+                launchRound();
+            }, INTERMISSION_MS);
+        } else {
+            io.to(room.id).emit('match:over', {
+                scores: currentScores,
+                players: room.players.map(({ num, name }) => ({
+                    num,
+                    name,
+                    score: currentScores[num] || 0
+                }))
+            });
+
+            clearIntermission();
+            room.match = null;
+
+            for (const p of room.players) {
+                p.ready = false;
+            }
+            sendLobby(room);
+        }
+    }
+
+    function launchRound() {
+        if (!rooms[room.id] || !room.match) return;
+
+        room.game = createGame(room, handleRoundEnd, room.match.round);
+        io.to(room.id).emit('match:roundStart', {
+            round: room.match.round,
+            maxRounds: room.match.maxRounds,
+            scores: { ...room.match.scores }
+        });
+
+        attachConnectedPlayersToCurrentGame();
+    }
+
+    room.match.cleanupMatch = () => {
+        clearIntermission();
+        if (room.game) {
+            room.game.cleanup();
+            room.game = null;
+        }
+        room.match = null;
+    };
+
+    io.to(room.id).emit('gameStarted', {
+        maxRounds: MAX_ROUNDS
+    });
+    launchRound();
+}
+
+// --- Une partie (manche) par room ---
+function createGame(room, onRoundEnd, roundNumber = 1) {
     const roomId = room.id;
     const roomIo = io.to(roomId); // N'émet QU'AUX joueurs de cette room
-    const gameGrid = createGrid(GRID_WIDTH, GRID_HEIGHT);
+    const gameGrid = createGrid(GRID_WIDTH, GRID_HEIGHT, roundNumber);
     const players = {};
     const deadNums = new Set();
     const bombs = {};
+    const bombTimers = new Set();
     const bonuses = {};
 
     // Gestion du chrono de la manche
     let endsAt = Date.now() + ROUND_DURATION_MS;
     let phase = 'active';
+    let roundFinished = false;
+
+    function getAlivePlayers() {
+        return Object.values(players).filter((p) => p.alive);
+    }
+
+    function getWinnerOnTimeout() {
+        const alive = getAlivePlayers();
+        if (alive.length === 1) return alive[0].num;
+        return null;
+    }
+
+    function finishRound(reason, winnerNum = null) {
+        if (roundFinished) return;
+        if (reason !== 'time' && reason !== 'lastPlayer') return;
+
+        roundFinished = true;
+        phase = 'ended';
+        clearInterval(tickInterval);
+
+        roomIo.emit('round:end', { reason, winnerNum });
+
+        if (typeof onRoundEnd === 'function') {
+            onRoundEnd({ reason, winnerNum });
+        }
+    }
 
     roomIo.emit('timer:start', { serverNow: Date.now(), endsAt });
 
     const tickInterval = setInterval(() => {
-        if (phase !== 'active') return;
+        if (phase !== 'active' || roundFinished) return;
         const now = Date.now();
         if (now >= endsAt) {
-            phase = 'ended';
-            clearInterval(tickInterval);
-            roomIo.emit('round:end');
+            finishRound('time', getWinnerOnTimeout());
         } else {
             roomIo.emit('timer:tick', { serverNow: now, endsAt });
         }
     }, 1000);
 
     function cleanup() {
+        phase = 'ended';
+        roundFinished = true;
         clearInterval(tickInterval);
+        for (const t of bombTimers) {
+            clearTimeout(t);
+        }
+        bombTimers.clear();
+    }
+
+    function checkLastPlayerCondition() {
+        if (phase !== 'active' || roundFinished) return;
+        const alive = getAlivePlayers();
+        if (alive.length <= 1) {
+            finishRound('lastPlayer', alive[0]?.num ?? null);
+        }
     }
 
     function handlePlayerDeath(player) {
@@ -84,8 +237,8 @@ function createGame(room) {
             roomIo.emit('playerDied', { id: player.id, x: player.x, y: player.y });
             delete players[player.id];
             roomIo.emit('removePlayer', player.id);
+            checkLastPlayerCondition();
         } else {
-            // Envoie la mise à jour des vies au client
             roomIo.emit('playerHurt', { id: player.id, lives: player.lives });
             roomIo.emit('updatePlayerPosition', player);
         }
@@ -96,6 +249,7 @@ function createGame(room) {
         if (p) {
             delete players[p.id];
             roomIo.emit('removePlayer', p.id);
+            checkLastPlayerCondition();
         }
     }
 
@@ -114,22 +268,32 @@ function createGame(room) {
             socket.to(roomId).emit('newPlayer', players[socket.id]);
         }
 
+        socket.removeAllListeners('requestGameData');
+        socket.removeAllListeners('playerMove');
+        socket.removeAllListeners('placeBomb');
+
         socket.on('requestGameData', () => {
             socket.emit('initGrid', gameGrid);
             socket.emit('currentPlayers', players);
             socket.emit('initBonuses', Object.values(bonuses));
             socket.emit('timer:sync', { serverNow: Date.now(), endsAt, phase });
+            if (room.match) {
+                socket.emit('match:state', {
+                    round: room.match.round,
+                    maxRounds: room.match.maxRounds,
+                    scores: { ...room.match.scores }
+                });
+            }
 
             for (const b of Object.values(bombs)) socket.emit('bombPlaced', b);
             if (players[socket.id]) {
                 socket.emit('playerStatsUpdated', players[socket.id]);
-                // Initialise l'affichage des vies au démarrage
                 socket.emit('playerHurt', { id: socket.id, lives: players[socket.id].lives });
             }
         });
 
         socket.on('playerMove', (direction) => {
-            if (phase !== 'active') return;
+            if (phase !== 'active' || roundFinished) return;
             const player = players[socket.id];
             if (!player || !player.alive) return;
 
@@ -195,7 +359,7 @@ function createGame(room) {
         });
 
         socket.on('placeBomb', () => {
-            if (phase !== 'active') return;
+            if (phase !== 'active' || roundFinished) return;
             const player = players[socket.id];
             if (!player || !player.alive) return;
 
@@ -218,7 +382,10 @@ function createGame(room) {
             bombs[key] = bomb;
             roomIo.emit('bombPlaced', bomb);
 
-            setTimeout(() => {
+            const explosionTimer = setTimeout(() => {
+                bombTimers.delete(explosionTimer);
+                if (phase !== 'active' || roundFinished) return;
+
                 delete bombs[key];
                 player.activeBombs = Math.max(0, player.activeBombs - 1);
 
@@ -291,6 +458,8 @@ function createGame(room) {
                     spawnedBonuses
                 });
             }, 3000);
+
+            bombTimers.add(explosionTimer);
         });
     }
 
@@ -314,8 +483,15 @@ function removePlayer(room, player) {
     if (room.game) room.game.removeByNum(player.num);
     room.players = room.players.filter(p => p !== player);
     if (room.players.length === 0) {
-        if (room.game) room.game.cleanup();
+        if (room.match && room.match.cleanupMatch) room.match.cleanupMatch();
+        else if (room.game) room.game.cleanup();
         delete rooms[room.id];
+    } else if (room.match && room.players.length < 2) {
+        // S'il reste moins de 2 joueurs en plein match, on arrête proprement la série et on revient au lobby
+        room.match.cleanupMatch();
+        for (const p of room.players) p.ready = false;
+        io.to(room.id).emit('match:aborted');
+        sendLobby(room);
     } else {
         sendLobby(room);
     }
@@ -323,7 +499,8 @@ function removePlayer(room, player) {
 
 function waitForPlayer(room, player) {
     clearTimeout(player.timer);
-    player.timer = setTimeout(() => removePlayer(room, player), room.game ? 60000 : 15000);
+    const inMatch = Boolean(room.game || room.match);
+    player.timer = setTimeout(() => removePlayer(room, player), inMatch ? 60000 : 15000);
 }
 
 function canStart(room) {
@@ -331,7 +508,7 @@ function canStart(room) {
 }
 
 function sendLobby(room) {
-    if (room.game) return;
+    if (room.game || room.match) return;
     io.to(room.id).emit('lobbyUpdate', {
         id: room.id,
         canStart: canStart(room),
@@ -356,7 +533,7 @@ io.on('connection', (socket) => {
             return;
         }
 
-        if (room.game || room.players.length >= MAX_PLAYERS) {
+        if (room.game || room.match || room.players.length >= MAX_PLAYERS) {
             socket.emit('roomFull', roomId);
             return;
         }
@@ -397,9 +574,8 @@ io.on('connection', (socket) => {
     });
 
     socket.on('startGame', () => {
-        if (room.game || me !== room.players[0] || !canStart(room)) return;
-        room.game = createGame(room);
-        io.to(room.id).emit('gameStarted');
+        if (room.game || room.match || me !== room.players[0] || !canStart(room)) return;
+        startMatch(room);
     });
 
     socket.on('leaveRoom', () => removePlayer(room, me));

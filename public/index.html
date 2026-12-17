@@ -152,6 +152,12 @@
                 this.gridRects = [];
                 this.gridSprites = [];
 
+                socket.on('match:roundStart', () => {
+                    this.hideDeathPopup();
+                    this.clearRoundVisuals();
+                    socket.emit('requestGameData');
+                });
+
                 // Écoute de la grille initiale envoyée par le serveur
                 socket.on('initGrid', (grid) => {
                     this.drawGrid(grid);
@@ -177,6 +183,7 @@
                 // Suppression du sprite d'un joueur déconnecté
                 socket.on('removePlayer', (id) => {
                     if (this.playerSprites[id]) {
+                        if (this.playerSprites[id].moveTween) this.playerSprites[id].moveTween.stop();
                         this.playerSprites[id].destroy();
                         delete this.playerSprites[id];
                     }
@@ -197,16 +204,18 @@
                 socket.on('bonusDestroyed', (data) => {
                     this.removeBonusSprite(data.id);
                 });
+                socket.on('match:over', (data) => {
+                    // Stocke les résultats pour les afficher sur la page scoreboard
+                    sessionStorage.setItem('matchResult', JSON.stringify(data || {}));
 
+                    // Redirection automatique vers la page scoreboard
+                    location.replace('scoreboard.html');
+                });
                 socket.on('playerStatsUpdated', (stats) => {
                     if (stats && typeof stats.moveDelay === 'number') {
                         this.moveDuration = stats.moveDelay;
                     }
                 });
-
-            
-                this.bombFlashTimers = {};
-                this.gridRects = [];
 
                 socket.on('playerDied', (data) => {
                     const sprite = this.playerSprites[data.id];
@@ -222,12 +231,9 @@
                     }
                 });
 
-
                 socket.on('playerHurt', (data) => {
-                    const sprite = this.playerSprites[data.id];
-
-                    if (data.id === socket.id && livesEl && typeof data.lives === 'number') {
-                        livesEl.textContent = `lives : ${data.lives}`;
+                    if (data.id === socket.id && lives && typeof data.lives === 'number') {
+                        lives.textContent = `lives : ${data.lives}`;
                     }
                 });
 
@@ -289,45 +295,82 @@
                     }
                 });
 
-
                 // Demande des données de jeu une fois que les écouteurs sont prêts
                 socket.emit('requestGameData');
             }
 
             showDeathPopup() {
-                    this.hideDeathPopup();
+                this.hideDeathPopup();
 
-                    const container = document.getElementById('game-container') || document.body;
-                    const popup = document.createElement('div');
-                    popup.id = 'death-popup';
-                    popup.textContent = "You've died";
-                    popup.style.cssText = [
-                        'position: fixed',
-                        'top: 50%',
-                        'left: 50%',
-                        'transform: translate(-50%, -50%)',
-                        'background: rgba(20, 20, 30, 0.92)',
-                        'color: #ff5c77',
-                        'border: 2px solid #ff5c77',
-                        'border-radius: 10px',
-                        'padding: 18px 28px',
-                        'font-family: sans-serif',
-                        'font-size: 24px',
-                        'font-weight: bold',
-                        'z-index: 9999',
-                        'text-align: center'
-                    ].join(';');
+                const container = document.getElementById('game-container') || document.body;
+                const popup = document.createElement('div');
+                popup.id = 'death-popup';
+                popup.textContent = "You've died";
+                popup.style.cssText = [
+                    'position: fixed',
+                    'top: 50%',
+                    'left: 50%',
+                    'transform: translate(-50%, -50%)',
+                    'background: rgba(20, 20, 30, 0.92)',
+                    'color: #ff5c77',
+                    'border: 2px solid #ff5c77',
+                    'border-radius: 10px',
+                    'padding: 18px 28px',
+                    'font-family: sans-serif',
+                    'font-size: 24px',
+                    'font-weight: bold',
+                    'z-index: 9999',
+                    'text-align: center'
+                ].join(';');
 
-                    container.appendChild(popup);
+                container.appendChild(popup);
+            }
+
+            hideDeathPopup() {
+                const existing = document.getElementById('death-popup');
+                if (existing) existing.remove();
+            }
+
+            clearRoundVisuals() {
+                for (const row of this.gridRects) {
+                    if (!Array.isArray(row)) continue;
+                    for (const rect of row) {
+                        if (rect && rect.scene) rect.destroy();
+                    }
                 }
+                this.gridRects = [];
 
-                hideDeathPopup() {
-                    const existing = document.getElementById('death-popup');
-                    if (existing) existing.remove();
+                for (const row of this.gridSprites) {
+                    if (!Array.isArray(row)) continue;
+                    for (const sprite of row) {
+                        if (sprite && sprite.scene) sprite.destroy();
+                    }
                 }
+                this.gridSprites = [];
 
-           
+                for (const id in this.playerSprites) {
+                    const pSprite = this.playerSprites[id];
+                    if (pSprite?.moveTween) pSprite.moveTween.stop();
+                    if (pSprite?.scene) pSprite.destroy();
+                }
+                this.playerSprites = {};
+                this.localPlayer = null;
 
+                for (const id in this.bombSprites) {
+                    if (this.bombSprites[id]?.scene) this.bombSprites[id].destroy();
+                }
+                this.bombSprites = {};
+
+                for (const id in this.bombFlashTimers) {
+                    this.bombFlashTimers[id]?.remove(false);
+                }
+                this.bombFlashTimers = {};
+
+                for (const id in this.bonusSprites) {
+                    if (this.bonusSprites[id]?.scene) this.bonusSprites[id].destroy();
+                }
+                this.bonusSprites = {};
+            }
 
             update(time) {
                 if (Phaser.Input.Keyboard.JustDown(this.spaceKey)) {
@@ -350,8 +393,8 @@
             }
 
             drawGrid(grid) {
-                this.gridRects = [];
-                this.gridSprites = [];
+                this.hideDeathPopup();
+                this.clearRoundVisuals();
 
                 for (let y = 0; y < grid.length; y++) {
                     this.gridRects[y] = [];
@@ -394,30 +437,26 @@
             }
 
             createBonusSprite(bonus) {
-            if (!bonus || this.bonusSprites[bonus.id]) return;
+                if (!bonus || this.bonusSprites[bonus.id]) return;
 
-            const px = bonus.x * this.tileSize + this.tileSize / 2;
-            const py = bonus.y * this.tileSize + this.tileSize / 2;
+                const px = bonus.x * this.tileSize + this.tileSize / 2;
+                const py = bonus.y * this.tileSize + this.tileSize / 2;
 
-            // Clés de texture chargées dans preload() selon le type de bonus :
-            // 'speed' (Vitesse) -> 'bonus_speed'
-            // 'range' (Portée) -> 'bonus_range'
-            // 'bomb_cooldown' (Temps de pose) -> 'bonus_cd'
-            const textures = {
-                speed: 'bonus_speed',
-                range: 'bonus_range',
-                bomb_cooldown: 'bonus_cd'
-            };
+                const textures = {
+                    speed: 'bonus_speed',
+                    range: 'bonus_range',
+                    bomb_cooldown: 'bonus_cd'
+                };
 
-            const textureKey = textures[bonus.type];
-            if (!textureKey || !this.textures.exists(textureKey)) return;
+                const textureKey = textures[bonus.type];
+                if (!textureKey || !this.textures.exists(textureKey)) return;
 
-            const sprite = this.add.sprite(px, py, textureKey);
-            sprite.setDisplaySize(this.tileSize - 10, this.tileSize - 10);
-            sprite.setDepth(4);
+                const sprite = this.add.sprite(px, py, textureKey);
+                sprite.setDisplaySize(this.tileSize - 10, this.tileSize - 10);
+                sprite.setDepth(4);
 
-            this.bonusSprites[bonus.id] = sprite;
-        }
+                this.bonusSprites[bonus.id] = sprite;
+            }
 
             removeBonusSprite(id) {
                 if (this.bonusSprites[id]) {
