@@ -13,7 +13,7 @@
         <ul>
             <li><a href="menu.html">Menu</a></li>
             <li id="timer-display">temps : 2:00</li>
-            <li>score : 0</li>
+            <li id = "score">score : 0</li>
             <li id="lives">lives : 0</li>
         </ul>
     </header>
@@ -27,15 +27,18 @@
         const timerEl = document.getElementById('timer-display');
         const startBtn = document.getElementById('start-btn');
         const lives = document.getElementById("lives");
+        const scoreEl = document.getElementById("score");
 
         let timerPhase = 'waiting'; // 'waiting' | 'active' | 'ended'
         let roundEndsAt = null;
         let clockOffsetMs = 0;
 
         function formatClock(totalSeconds) {
+            //Rounds totalSeconds down to a whole number
             const clamped = Math.max(0, Math.floor(totalSeconds));
             const minutes = Math.floor(clamped / 60);
             const seconds = clamped % 60;
+            //joins minutes and seconds, padding seconds with a leading 0 if it's a single digit (so 5 becomes "05", while minutes is not zero-padded, e.g., "2:05").
             return `${minutes}:${String(seconds).padStart(2, '0')}`;
         }
 
@@ -89,6 +92,20 @@
         });
 
         setInterval(renderTimerDisplay, 200);
+
+        //updates score 
+        function updateScore(newScore){
+            if (!scoreEl) return;
+            scoreEl.textContent =  `score : ${newScore}`;
+        }
+
+        socket.on('playerScoreUpdated', (data) => {
+            if (!data) return;
+            if (data.id === socket.id) {
+                updateScore(data.score);
+            }
+        });
+        
 
         socket.on('notInRoom', () => location.replace('select.html'));
 

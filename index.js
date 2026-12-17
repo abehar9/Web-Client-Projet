@@ -4,6 +4,11 @@ import { randomUUID } from 'crypto';
 import { Server } from 'socket.io';
 import { createGrid } from './game/game.js';
 import Player from './game/player.js';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const DEFAULT_MOVE_DELAY = 150;
 const BONUS_DROP_CHANCE = 0.35;
@@ -13,6 +18,12 @@ const ROUND_DURATION_MS = 2 * 60 * 1000; // 2 minutes
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
+
+app.use(express.static(__dirname));
+
+app.get('/', (req, res) => {
+    res.sendFile(path.join(__dirname, 'public/menu.html')); // Change 'menu.html' to your actual filename
+});
 
 app.use(express.static('public'));
 
@@ -274,10 +285,21 @@ function createGame(room) {
                     }
                 }
 
+                const bomber = players[bomb.ownerId];
+
                 const flameKeys = new Set(flames.map((f) => `${f.x},${f.y}`));
                 for (const p of Object.values(players)) {
                     if (p.alive && flameKeys.has(`${p.x},${p.y}`)) {
                         handlePlayerDeath(p);
+                        if (bomber && bomber.alive && p.id !== bomber.id) {
+                            const updatedScore = bomber.increaseScore(50);
+                            if (updatedScore !== false) {
+                                roomIo.emit('playerScoreUpdated', {
+                                    id: bomber.id,
+                                    score: updatedScore
+                                });
+                            }
+                        }
                     }
                 }
 
