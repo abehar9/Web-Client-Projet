@@ -162,7 +162,7 @@ li{
     font-size: 1rem;      /* Makes the text inside the button larger */
     padding: 5px 36px;     /* Increases the overall button size (top/bottom, left/right) */
     border-radius: 30px;
-    background-color: #7a7fa7;
+    background-color: #9f85b4;
     cursor: pointer;
 
 }
@@ -249,46 +249,34 @@ li{
 }
 
 
-/* The slider */
-.slider {
-  position: absolute;
-  cursor: pointer;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background-color: #ff2222;
-  -webkit-transition: .4s;
-  transition: .4s;
+
+.wr-joueurs {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 28px;
+    flex-wrap: wrap;
 }
 
-
-input:checked + .slider {
-  background-color: #36f321;
-}
-
-
-/* Rounded sliders */
-.slider.round {
-  border-radius: 34px;
-}
-
-
-.slider.round:before {
-  border-radius: 50%;
-}
-
-/* Center everything inside each player card */
 .wr-joueur {
     display: flex;
     flex-direction: column;
     align-items: center;
     text-align: center;
+    min-width: 170px;
 }
 
 .wr-joueur-avatar img {
     display: block;
     margin: 0 auto;
+    width: 140px;          /* Adjust up or down to make character heads/sprites bigger */
+    height: auto;
+    image-rendering: pixelated; /* Keeps pixel-art avatars sharp when scaled up */
+}
+
+.wr-joueur h2 {
+    font-size: 1.35rem;
+    margin: 10px 0 6px;
 }
 
 /* Row holding the label and slider centered together */
@@ -301,7 +289,7 @@ input:checked + .slider {
 }
 
 .wr-switch-label {
-    font-size: 1rem;
+    font-size: 1.2rem;
     font-weight: bold;
 }
 
@@ -358,6 +346,38 @@ input:checked + .slider:before {
 
 .slider.round:before {
     border-radius: 50%;
+}
+
+.wr-buttons {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 18px;
+    margin-top: 28px;
+}
+
+.wr-buttons button {
+    width: 400px;
+    padding: 10px 20px;
+    font-size: 1rem;
+    font-weight: bold;
+    border-radius: 30px;
+    background-color: #9f85b4;
+    cursor: pointer;
+    transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.1s ease;
+}
+
+.wr-buttons button:hover:not(:disabled) {
+    background-color: #7a7fa7;
+}
+
+.wr-buttons button:active:not(:disabled) {
+    transform: scale(0.98);
+}
+
+.wr-buttons button:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
 }
 
 /* couleurs à changer ici, sachant que les blocks auront leurs images */

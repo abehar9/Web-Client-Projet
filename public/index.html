@@ -33,6 +33,11 @@
         let roundEndsAt = null;
         let clockOffsetMs = 0;
 
+        function showNextMatchPopup(matchNumber, maxRounds) {
+        // Replace or style this with a custom modal/DOM pop-up if you don't want a browser alert()
+            alert(`Next match starting! (Match #${matchNumber}, ${maxRounds} rounds)`);
+        }
+
         function formatClock(totalSeconds) {
             //Rounds totalSeconds down to a whole number
             const clamped = Math.max(0, Math.floor(totalSeconds));
@@ -175,6 +180,14 @@
                     socket.emit('requestGameData');
                 });
 
+                socket.on('gameStarted', ({ maxRounds, matchNumber, isNextMatch }) => {
+                    // Skip the pop-up on the first match
+                    if (!isNextMatch) return;
+                    
+                    this.showMatchPopup(matchNumber, maxRounds)
+                    
+                });
+
                 // Écoute de la grille initiale envoyée par le serveur
                 socket.on('initGrid', (grid) => {
                     this.drawGrid(grid);
@@ -221,13 +234,28 @@
                 socket.on('bonusDestroyed', (data) => {
                     this.removeBonusSprite(data.id);
                 });
-                socket.on('match:over', (data) => {
-                    // Stocke les résultats pour les afficher sur la page scoreboard
-                    sessionStorage.setItem('matchResult', JSON.stringify(data || {}));
 
-                    // Redirection automatique vers la page scoreboard
-                    location.replace('scoreboard.html');
+                socket.on('match:intermission', ({ round, maxRounds, durationMs }) => {
+                    this.showRoundEndPopup(round, maxRounds, 'Next round starting soon...');
+                    clearTimeout(this.roundPopupTimeout);
+                    this.roundPopupTimeout = setTimeout(() => {
+                        this.hideMatchOverPopup();
+                    }, Math.max(1000, (durationMs || 4000) - 200));
                 });
+
+                socket.on('match:over', (data) => {
+                    const payload = data || {};
+                    const finalRound = payload.maxRounds || 3;
+                    sessionStorage.setItem('matchResult', JSON.stringify(payload));
+                    //sessionStorage.setItem('pendingNextMatchPopup', '1');
+
+                    this.showRoundEndPopup(finalRound, payload.maxRounds, 'Redirecting to scoreboard...');
+
+                    this.showMatchOverModal(payload, () => {
+                        location.replace('scoreboard.html');
+                    });
+                });
+
                 socket.on('playerStatsUpdated', (stats) => {
                     if (stats && typeof stats.moveDelay === 'number') {
                         this.moveDuration = stats.moveDelay;
@@ -312,9 +340,19 @@
                     }
                 });
 
+                const pendingPopup = sessionStorage.getItem('pendingNextMatchPopup');
+                if (pendingPopup) {
+                    sessionStorage.removeItem('pendingNextMatchPopup');
+                    const saved = JSON.parse(sessionStorage.getItem('matchResult') || '{}');
+                    const nextMatchNum = (saved.matchNumber || 1) + 1;
+                    this.showMatchPopup(nextMatchNum, saved.maxRounds);
+                }
+
                 // Demande des données de jeu une fois que les écouteurs sont prêts
                 socket.emit('requestGameData');
             }
+
+ 
 
             showDeathPopup() {
                 this.hideDeathPopup();
@@ -348,7 +386,158 @@
                 if (existing) existing.remove();
             }
 
+            showMatchOverPopup(data = {}) {
+                this.hideMatchOverPopup();
+
+                const container = document.getElementById('game-container') || document.body;
+                const popup = document.createElement('div');
+                popup.id = 'match-over-popup';
+
+                const matchLabel = data.matchNumber ? `Match #${data.matchNumber} Over!` : 'Match Over!';
+                popup.innerHTML = `
+                    <div>${matchLabel}</div>
+                    <div style="font-size: 15px; font-weight: normal; margin-top: 8px; opacity: 0.9;">
+                        Redirecting to scoreboard...
+                    </div>
+                `;
+
+                popup.style.cssText = [
+                    'position: fixed',
+                    'top: 50%',
+                    'left: 50%',
+                    'transform: translate(-50%, -50%)',
+                    'background: rgba(20, 20, 30, 0.95)',
+                    'color: #ffffff',
+                    'border: 2px solid #9f85b4',
+                    'border-radius: 10px',
+                    'padding: 20px 30px',
+                    'font-family: sans-serif',
+                    'font-size: 24px',
+                    'font-weight: bold',
+                    'z-index: 10000',
+                    'text-align: center'
+                ].join(';');
+
+                container.appendChild(popup);
+            }
+
+            hideMatchOverPopup() {
+                const existing = document.getElementById('match-over-popup');
+                if (existing) existing.remove();
+            }
+
+            
+
+            showRoundEndPopup(roundNumber, maxRounds, subtitle = '') {
+                this.hideMatchOverPopup();
+
+                const container = document.getElementById('game-container') || document.body;
+                const popup = document.createElement('div');
+                popup.id = 'match-over-popup';
+
+                const label = maxRounds
+                    ? `Round ${roundNumber} / ${maxRounds}`
+                    : `Round ${roundNumber}`;
+
+                popup.innerHTML = `
+                    <div>${label}</div>
+                    ${subtitle ? `<div style="font-size: 15px; font-weight: normal; margin-top: 8px; opacity: 0.9;">${subtitle}</div>` : ''}
+                `;
+
+                popup.style.cssText = [
+                    'position: fixed',
+                    'top: 50%',
+                    'left: 50%',
+                    'transform: translate(-50%, -50%)',
+                    'background: rgba(20, 20, 30, 0.95)',
+                    'color: #ffffff',
+                    'border: 2px solid #9f85b4',
+                    'border-radius: 10px',
+                    'padding: 20px 30px',
+                    'font-family: sans-serif',
+                    'font-size: 24px',
+                    'font-weight: bold',
+                    'z-index: 10000',
+                    'text-align: center'
+                ].join(';');
+
+                container.appendChild(popup);
+            }
+
+            showMatchOverModal(data = {}, onContinue) {
+                this.hideMatchOverPopup();
+
+                const container = document.getElementById('game-container') || document.body;
+                const modal = document.createElement('div');
+                modal.id = 'match-over-popup';
+
+                const players = Array.isArray(data.players) ? [...data.players] : [];
+                players.sort((a, b) => (b.points ?? b.score ?? 0) - (a.points ?? a.score ?? 0));
+
+                const rowsHtml = players.length
+                    ? players.map((p, idx) => `
+                        <div style="display:flex;justify-content:space-between;gap:24px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.15);font-size:18px;">
+                            <span>#${idx + 1} ${this.escapeHtml(p.name || `Joueur ${p.num + 1}`)}</span>
+                            <span>${p.points ?? 0} pts (${p.score ?? 0} W)</span>
+                        </div>
+                    `).join('')
+                    : '<div style="font-size:16px;opacity:0.85;">No player scores available.</div>';
+
+                const title = data.matchNumber ? `Match #${data.matchNumber} — Final Scores` : 'Final Scores';
+
+                modal.innerHTML = `
+                    <div style="font-size:24px;font-weight:bold;margin-bottom:14px;">${this.escapeHtml(title)}</div>
+                    <div style="text-align:left;margin-bottom:18px;">${rowsHtml}</div>
+                    <button id="continue-highscores-btn" type="button" style="
+                        background:#ffffff;
+                        color:#2b2136;
+                        border:none;
+                        border-radius:8px;
+                        padding:10px 20px;
+                        font-size:16px;
+                        font-weight:bold;
+                        cursor:pointer;
+                    ">All-Time High Scores</button>
+                `;
+
+                modal.style.cssText = [
+                    'position: fixed',
+                    'top: 50%',
+                    'left: 50%',
+                    'transform: translate(-50%, -50%)',
+                    'background: rgba(20, 20, 30, 0.96)',
+                    'color: #ffffff',
+                    'border: 2px solid #9f85b4',
+                    'border-radius: 12px',
+                    'padding: 24px 32px',
+                    'min-width: 300px',
+                    'font-family: sans-serif',
+                    'z-index: 10000',
+                    'text-align: center'
+                ].join(';');
+
+                container.appendChild(modal);
+
+                const btn = modal.querySelector('#continue-highscores-btn');
+                if (btn) {
+                    btn.addEventListener('click', () => {
+                        if (typeof onContinue === 'function') onContinue();
+                    });
+                }
+            }
+
+            escapeHtml(str) {
+                return String(str)
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;');
+            }
+
             clearRoundVisuals() {
+                clearTimeout(this.roundPopupTimeout);
+                this.hideMatchOverPopup();
+                
                 for (const row of this.gridRects) {
                     if (!Array.isArray(row)) continue;
                     for (const rect of row) {
