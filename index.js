@@ -4,6 +4,11 @@ import { randomUUID } from 'crypto';
 import { Server } from 'socket.io';
 import { createGrid } from './game/game.js';
 import Player from './game/player.js';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const DEFAULT_MOVE_DELAY = 150;
 const BONUS_DROP_CHANCE = 0.35;
@@ -15,6 +20,12 @@ const INTERMISSION_MS = 4000; // Pause de 4s entre deux manches
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
+
+app.use(express.static(__dirname));
+
+app.get('/', (req, res) => {
+    res.sendFile(path.join(__dirname, 'public/menu.html')); // Change 'menu.html' to your actual filename
+});
 
 app.use(express.static('public'));
 
@@ -46,14 +57,17 @@ function generateRoomId() {
 // --- Boucle de match (3 parties) ---
 function startMatch(room) {
     const scores = {};
+    const matchPoints = {};
     for (const p of room.players) {
         scores[p.num] = 0;
+        matchPoints[p.num] = 0;
     }
 
     room.match = {
         round: 1,
         maxRounds: MAX_ROUNDS,
         scores,
+        matchPoints,
         intermissionTimer: null
     };
 
@@ -80,6 +94,17 @@ function startMatch(room) {
     function handleRoundEnd({ winnerNum }) {
         if (!room.match) return;
 
+        const alivePlayers = room.game && room.game.getAlivePlayers ? room.game.getAlivePlayers() : [];
+        for (const alivePlayer of alivePlayers) {
+            const nextPoints = (room.match.matchPoints[alivePlayer.num] || 0) + 100;
+            room.match.matchPoints[alivePlayer.num] = nextPoints;
+            alivePlayer.score = nextPoints;
+            io.to(alivePlayer.id).emit('playerScoreUpdated', {
+                id: alivePlayer.id,
+                score: nextPoints
+            });
+        }
+
         if (room.game) {
             room.game.cleanup();
             room.game = null;
@@ -94,8 +119,10 @@ function startMatch(room) {
         const currentScores = { ...room.match.scores };
 
         if (currentRound < maxRounds) {
+            const finishedRound = currentRound;
             room.match.round += 1;
             io.to(room.id).emit('match:intermission', {
+                round: finishedRound,
                 nextRound: room.match.round,
                 maxRounds,
                 scores: currentScores,
@@ -109,22 +136,25 @@ function startMatch(room) {
             }, INTERMISSION_MS);
         } else {
             io.to(room.id).emit('match:over', {
-                scores: currentScores,
-                players: room.players.map(({ num, name }) => ({
-                    num,
-                    name,
-                    score: currentScores[num] || 0
-                }))
-            });
-
-            clearIntermission();
-            room.match = null;
-
-            for (const p of room.players) {
-                p.ready = false;
+                    matchNumber: room.matchCount,
+                    maxRounds,
+                    scores: currentScores,
+                    players: room.players.map(({ num, name }) => ({
+                        num,
+                        name,
+                        score: currentScores[num] || 0,
+                        points: room.match.matchPoints[num] || 0
+                    }))
+                });
+    
+                clearIntermission();
+                room.match = null;
+    
+                for (const p of room.players) {
+                    p.ready = false;
+                }
+                sendLobby(room);
             }
-            sendLobby(room);
-        }
     }
 
     function launchRound() {
@@ -149,8 +179,12 @@ function startMatch(room) {
         room.match = null;
     };
 
+    room.matchCount = (room.matchCount || 0) + 1;
+
     io.to(room.id).emit('gameStarted', {
-        maxRounds: MAX_ROUNDS
+        maxRounds: MAX_ROUNDS,
+        matchNumber: room.matchCount,
+        isNextMatch: room.matchCount > 1
     });
     launchRound();
 }
@@ -264,7 +298,11 @@ function createGame(room, onRoundEnd, roundNumber = 1) {
             roomIo.emit('newPlayer', existing);
         } else if (!deadNums.has(playerNum)) {
             const spawn = spawnPoints[playerNum];
-            players[socket.id] = new Player(socket.id, spawn.x, spawn.y, playerNum);
+            const player = new Player(socket.id, spawn.x, spawn.y, playerNum);
+            if (room.match && typeof room.match.matchPoints[playerNum] === 'number') {
+                player.score = room.match.matchPoints[playerNum];
+            }
+            players[socket.id] = player;
             socket.to(roomId).emit('newPlayer', players[socket.id]);
         }
 
@@ -289,7 +327,9 @@ function createGame(room, onRoundEnd, roundNumber = 1) {
             if (players[socket.id]) {
                 socket.emit('playerStatsUpdated', players[socket.id]);
                 socket.emit('playerHurt', { id: socket.id, lives: players[socket.id].lives });
+                socket.emit('playerScoreUpdated', { id: socket.id, score: players[socket.id].score });
             }
+            
         });
 
         socket.on('playerMove', (direction) => {
@@ -441,10 +481,24 @@ function createGame(room, onRoundEnd, roundNumber = 1) {
                     }
                 }
 
+                const bomber = players[bomb.ownerId];
+
                 const flameKeys = new Set(flames.map((f) => `${f.x},${f.y}`));
                 for (const p of Object.values(players)) {
                     if (p.alive && flameKeys.has(`${p.x},${p.y}`)) {
                         handlePlayerDeath(p);
+                        if (bomber && bomber.alive && p.id !== bomber.id) {
+                            const updatedScore = bomber.increaseScore(50);
+                            if (updatedScore !== false) {
+                                if (room.match) {
+                                    room.match.matchPoints[bomber.num] = updatedScore;
+                                }
+                                roomIo.emit('playerScoreUpdated', {
+                                    id: bomber.id,
+                                    score: updatedScore
+                                });
+                            }
+                        }
                     }
                 }
 
@@ -463,6 +517,7 @@ function createGame(room, onRoundEnd, roundNumber = 1) {
         });
     }
 
+    attach.getAlivePlayers = getAlivePlayers;
     attach.removeByNum = removeByNum;
     attach.cleanup = cleanup;
     return attach;
