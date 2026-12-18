@@ -1,19 +1,30 @@
 <!DOCTYPE html>
 <html lang="fr">
+
 <head>
     <meta charset="UTF-8">
     <title>Bomberman</title>
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="css/index.css">
     <!-- Import de Phaser et Socket.io -->
     <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
     <script src="/socket.io/socket.io.js"></script>
 </head>
+
 <body>
     <header>
         <ul>
-            <li><a href="menu.html">Menu</a></li>
-            <li>temps : 2:00</li>
-            <li>score : 0</li>
+            <li><a href="menu.html"> 
+                    MENU 
+                    <span class="spark">✦</span>
+                    <span class="spark">✦</span>
+                    <span class="spark">✦</span>
+                    <span class="spark">✦</span>
+                    <span class="spark">✦</span>
+                    <span class="spark">✦</span>
+                </a>
+            </li>
+            <li>TEMPS : 2:00</li>
+            <li>SCORE : 0</li>
         </ul>
     </header>
     <main>
@@ -133,7 +144,7 @@
                     }
                 });
 
-            
+
                 this.bombFlashTimers = {};
                 this.gridRects = [];
 
@@ -215,38 +226,38 @@
             }
 
             showDeathPopup() {
-                    this.hideDeathPopup();
+                this.hideDeathPopup();
 
-                    const container = document.getElementById('game-container') || document.body;
-                    const popup = document.createElement('div');
-                    popup.id = 'death-popup';
-                    popup.textContent = "You've died";
-                    popup.style.cssText = [
-                        'position: fixed',
-                        'top: 50%',
-                        'left: 50%',
-                        'transform: translate(-50%, -50%)',
-                        'background: rgba(20, 20, 30, 0.92)',
-                        'color: #ff5c77',
-                        'border: 2px solid #ff5c77',
-                        'border-radius: 10px',
-                        'padding: 18px 28px',
-                        'font-family: sans-serif',
-                        'font-size: 24px',
-                        'font-weight: bold',
-                        'z-index: 9999',
-                        'text-align: center'
-                    ].join(';');
+                const container = document.getElementById('game-container') || document.body;
+                const popup = document.createElement('div');
+                popup.id = 'death-popup';
+                popup.textContent = "You've died";
+                popup.style.cssText = [
+                    'position: fixed',
+                    'top: 50%',
+                    'left: 50%',
+                    'transform: translate(-50%, -50%)',
+                    'background: rgba(20, 20, 30, 0.92)',
+                    'color: #ff5c77',
+                    'border: 2px solid #ff5c77',
+                    'border-radius: 10px',
+                    'padding: 18px 28px',
+                    'font-family: sans-serif',
+                    'font-size: 24px',
+                    'font-weight: bold',
+                    'z-index: 9999',
+                    'text-align: center'
+                ].join(';');
 
-                    container.appendChild(popup);
-                }
+                container.appendChild(popup);
+            }
 
-                hideDeathPopup() {
-                    const existing = document.getElementById('death-popup');
-                    if (existing) existing.remove();
-                }
+            hideDeathPopup() {
+                const existing = document.getElementById('death-popup');
+                if (existing) existing.remove();
+            }
 
-           
+
 
 
             update(time) {
@@ -482,4 +493,5 @@
         const game = new Phaser.Game(config);
     </script>
 </body>
+
 </html>
