@@ -23,8 +23,8 @@
                     <span class="spark">✦</span>
                 </a>
             </li>
-            <li>TIME : 2:00</li>
-            <li>SCORE : 0</li>
+            <li id="timer-display">TIME : 2:00</li>
+            <li id="score">SCORE : 0</li>
             <li id="lives">LIVES : 0</li>
 
         </ul>
@@ -35,27 +35,25 @@
     </main>
 
     <script>
-        const socket = io({ auth: { roomId: sessionStorage.getItem('roomId'), token: sessionStorage.getItem('token') } });
+        const socket = io({
+            auth: {
+                roomId: sessionStorage.getItem('roomId'),
+                token: sessionStorage.getItem('token')
+            }
+        });
         const timerEl = document.getElementById('timer-display');
         const startBtn = document.getElementById('start-btn');
-        const lives = document.getElementById("lives");
-        const scoreEl = document.getElementById("score");
+        const lives = document.getElementById('lives');
+        const scoreEl = document.getElementById('score');
 
         let timerPhase = 'waiting'; // 'waiting' | 'active' | 'ended'
         let roundEndsAt = null;
         let clockOffsetMs = 0;
 
-        function showNextMatchPopup(matchNumber, maxRounds) {
-        // Replace or style this with a custom modal/DOM pop-up if you don't want a browser alert()
-            alert(`Next match starting! (Match #${matchNumber}, ${maxRounds} rounds)`);
-        }
-
         function formatClock(totalSeconds) {
-            //Rounds totalSeconds down to a whole number
             const clamped = Math.max(0, Math.floor(totalSeconds));
             const minutes = Math.floor(clamped / 60);
             const seconds = clamped % 60;
-            //joins minutes and seconds, padding seconds with a leading 0 if it's a single digit (so 5 becomes "05", while minutes is not zero-padded, e.g., "2:05").
             return `${minutes}:${String(seconds).padStart(2, '0')}`;
         }
 
@@ -110,33 +108,29 @@
 
         setInterval(renderTimerDisplay, 200);
 
-        //updates score 
-        function updateScore(newScore){
+        function updateScore(newScore) {
             if (!scoreEl) return;
-            scoreEl.textContent =  `score : ${newScore}`;
+            scoreEl.textContent = `score : ${newScore ?? 0}`;
         }
 
         socket.on('playerScoreUpdated', (data) => {
             if (!data) return;
             if (data.id === socket.id) {
-                updateScore(data.score);
+                updateScore(data.points ?? data.score ?? 0);
             }
         });
-        
 
         socket.on('notInRoom', () => location.replace('select.html'));
 
-        // Définition de la scène principale du jeu
         class GameScene extends Phaser.Scene {
             constructor() {
                 super('GameScene');
                 this.tileSize = 45;
                 this.playerSprites = {};
-                this.moveDuration = 150; // ms pour traverser une case (mis à jour via bonus vitesse)
+                this.moveDuration = 150;
             }
 
             preload() {
-                // Chargement des ressources graphiques des personnages
                 // Flora
                 this.load.image('flora_back', '/Sprite_Characters/Flora/FloraBackStatic.png');
                 this.load.image('flora_front', '/Sprite_Characters/Flora/FloraFrontStatic.png');
@@ -186,43 +180,40 @@
                 this.gridRects = [];
                 this.gridSprites = [];
 
-                socket.on('match:roundStart', () => {
+                socket.on('match:roundStart', ({ round, maxRounds }) => {
                     this.hideDeathPopup();
                     this.clearRoundVisuals();
+                    this.showRoundEndPopup(round || 1, maxRounds || 3, 'Round starting...');
+                    clearTimeout(this.roundPopupTimeout);
+                    this.roundPopupTimeout = setTimeout(() => {
+                        this.hideMatchOverPopup();
+                    }, 1500);
                     socket.emit('requestGameData');
                 });
 
                 socket.on('gameStarted', ({ maxRounds, matchNumber, isNextMatch }) => {
-                    // Skip the pop-up on the first match
                     if (!isNextMatch) return;
-                    
-                    this.showMatchPopup(matchNumber, maxRounds)
-                    
+                    this.showMatchPopup(matchNumber, maxRounds);
                 });
 
-                // Écoute de la grille initiale envoyée par le serveur
                 socket.on('initGrid', (grid) => {
                     this.drawGrid(grid);
                 });
 
-                // Réception de la liste des joueurs déjà présents
                 socket.on('currentPlayers', (serverPlayers) => {
-                    for (let id in serverPlayers) {
+                    for (const id in serverPlayers) {
                         this.createOrUpdatePlayer(serverPlayers[id]);
                     }
                 });
 
-                // Arrivée d'un nouveau joueur en cours de partie
                 socket.on('newPlayer', (player) => {
                     this.createOrUpdatePlayer(player);
                 });
 
-                // Mise à jour de la position d'un joueur en mouvement
                 socket.on('updatePlayerPosition', (player) => {
                     this.createOrUpdatePlayer(player);
                 });
 
-                // Suppression du sprite d'un joueur déconnecté
                 socket.on('removePlayer', (id) => {
                     if (this.playerSprites[id]) {
                         if (this.playerSprites[id].moveTween) this.playerSprites[id].moveTween.stop();
@@ -231,7 +222,6 @@
                     }
                 });
 
-                // Gestion des bonus
                 socket.on('initBonuses', (bonusList) => {
                     if (!Array.isArray(bonusList)) return;
                     for (const b of bonusList) {
@@ -248,7 +238,7 @@
                 });
 
                 socket.on('match:intermission', ({ round, maxRounds, durationMs }) => {
-                    this.showRoundEndPopup(round, maxRounds, 'Next round starting soon...');
+                    this.showRoundEndPopup(round || 1, maxRounds || 3, 'Next round starting soon...');
                     clearTimeout(this.roundPopupTimeout);
                     this.roundPopupTimeout = setTimeout(() => {
                         this.hideMatchOverPopup();
@@ -257,12 +247,10 @@
 
                 socket.on('match:over', (data) => {
                     const payload = data || {};
-                    const finalRound = payload.maxRounds || 3;
+                    const finalRound = payload.round || payload.maxRounds || 3;
                     sessionStorage.setItem('matchResult', JSON.stringify(payload));
-                    //sessionStorage.setItem('pendingNextMatchPopup', '1');
 
-                    this.showRoundEndPopup(finalRound, payload.maxRounds, 'Redirecting to scoreboard...');
-
+                    this.hideDeathPopup();
                     this.showMatchOverModal(payload, () => {
                         location.replace('scoreboard.html');
                     });
@@ -319,7 +307,6 @@
                     this.bombFlashTimers[bomb.id] = flashTimer;
                 });
 
-                // Explosion d'une bombe
                 socket.on('bombExploded', (data) => {
                     if (this.bombSprites[data.id]) {
                         this.bombSprites[data.id].destroy();
@@ -360,14 +347,23 @@
                     sessionStorage.removeItem('pendingNextMatchPopup');
                     const saved = JSON.parse(sessionStorage.getItem('matchResult') || '{}');
                     const nextMatchNum = (saved.matchNumber || 1) + 1;
-                    this.showMatchPopup(nextMatchNum, saved.maxRounds);
+                    this.showMatchPopup(nextMatchNum, saved.maxRounds || 3);
                 }
 
-                // Demande des données de jeu une fois que les écouteurs sont prêts
                 socket.emit('requestGameData');
             }
 
- 
+            showMatchPopup(matchNumber, maxRounds = 3) {
+                this.showRoundEndPopup(
+                    matchNumber || 1,
+                    maxRounds || 3,
+                    'Next match starting!'
+                );
+                clearTimeout(this.roundPopupTimeout);
+                this.roundPopupTimeout = setTimeout(() => {
+                    this.hideMatchOverPopup();
+                }, 2000);
+            }
 
             showDeathPopup() {
                 this.hideDeathPopup();
@@ -401,47 +397,10 @@
                 if (existing) existing.remove();
             }
 
-            showMatchOverPopup(data = {}) {
-                this.hideMatchOverPopup();
-
-                const container = document.getElementById('game-container') || document.body;
-                const popup = document.createElement('div');
-                popup.id = 'match-over-popup';
-
-                const matchLabel = data.matchNumber ? `Match #${data.matchNumber} Over!` : 'Match Over!';
-                popup.innerHTML = `
-                    <div>${matchLabel}</div>
-                    <div style="font-size: 15px; font-weight: normal; margin-top: 8px; opacity: 0.9;">
-                        Redirecting to scoreboard...
-                    </div>
-                `;
-
-                popup.style.cssText = [
-                    'position: fixed',
-                    'top: 50%',
-                    'left: 50%',
-                    'transform: translate(-50%, -50%)',
-                    'background: rgba(20, 20, 30, 0.95)',
-                    'color: #ffffff',
-                    'border: 2px solid #9f85b4',
-                    'border-radius: 10px',
-                    'padding: 20px 30px',
-                    'font-family: sans-serif',
-                    'font-size: 24px',
-                    'font-weight: bold',
-                    'z-index: 10000',
-                    'text-align: center'
-                ].join(';');
-
-                container.appendChild(popup);
-            }
-
             hideMatchOverPopup() {
                 const existing = document.getElementById('match-over-popup');
                 if (existing) existing.remove();
             }
-
-            
 
             showRoundEndPopup(roundNumber, maxRounds, subtitle = '') {
                 this.hideMatchOverPopup();
@@ -450,9 +409,9 @@
                 const popup = document.createElement('div');
                 popup.id = 'match-over-popup';
 
-                const label = maxRounds
-                    ? `Round ${roundNumber} / ${maxRounds}`
-                    : `Round ${roundNumber}`;
+                const currentRound = roundNumber ?? 1;
+                const totalRounds = maxRounds ?? 3;
+                const label = `Round ${currentRound} / ${totalRounds}`;
 
                 popup.innerHTML = `
                     <div>${label}</div>
@@ -486,14 +445,21 @@
                 const modal = document.createElement('div');
                 modal.id = 'match-over-popup';
 
-                const players = Array.isArray(data.players) ? [...data.players] : [];
-                players.sort((a, b) => (b.points ?? b.score ?? 0) - (a.points ?? a.score ?? 0));
+                const pointsMap = data.points || data.matchPoints || {};
+                const scoresMap = data.scores || {};
+                const players = Array.isArray(data.players) ? data.players.map((p) => ({
+                    ...p,
+                    points: p.points ?? pointsMap[p.num] ?? 0,
+                    wins: p.roundsWon ?? p.score ?? scoresMap[p.num] ?? 0
+                })) : [];
+
+                players.sort((a, b) => (b.points ?? 0) - (a.points ?? 0));
 
                 const rowsHtml = players.length
                     ? players.map((p, idx) => `
                         <div style="display:flex;justify-content:space-between;gap:24px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.15);font-size:18px;">
-                            <span>#${idx + 1} ${this.escapeHtml(p.name || `Joueur ${p.num + 1}`)}</span>
-                            <span>${p.points ?? 0} pts (${p.score ?? 0} W)</span>
+                            <span>#${idx + 1} ${this.escapeHtml(p.name || `Joueur ${(p.num ?? 0) + 1}`)}</span>
+                            <span>${p.points} pts (${p.wins} W)</span>
                         </div>
                     `).join('')
                     : '<div style="font-size:16px;opacity:0.85;">No player scores available.</div>';
@@ -543,16 +509,16 @@
 
             escapeHtml(str) {
                 return String(str)
-                    .replace(/&/g, '&amp;')
-                    .replace(/</g, '&lt;')
-                    .replace(/>/g, '&gt;')
-                    .replace(/"/g, '&quot;');
+                    .replace(/&/g, '&')
+                    .replace(/</g, '<')
+                    .replace(/>/g, '>')
+                    .replace(/"/g, '"');
             }
 
             clearRoundVisuals() {
                 clearTimeout(this.roundPopupTimeout);
                 this.hideMatchOverPopup();
-                
+
                 for (const row of this.gridRects) {
                     if (!Array.isArray(row)) continue;
                     for (const rect of row) {
@@ -633,10 +599,9 @@
 
                         this.gridRects[y][x] = rect;
 
-                        // Sprite par-dessus la case selon son type
                         let key = null;
-                        if (cell === 2) key = 'blocC_buisson0';      // bloc cassable
-                        else if (cell === 1) key = 'blocS_pierre';   // mur incassable (bordure + piliers)
+                        if (cell === 2) key = 'blocC_buisson0';
+                        else if (cell === 1) key = 'blocS_pierre';
                         if (key) {
                             const s = this.add.sprite(
                                 x * this.tileSize + this.tileSize / 2,
@@ -652,9 +617,9 @@
             }
 
             getTileColor(cell) {
-                if (cell === 1) return 0x7a7fa7; // Mur incassable
-                if (cell === 2) return 0xabcfc7; // Mur cassable
-                return 0xabcfc7;                 // Sol (0)
+                if (cell === 1) return 0x7a7fa7;
+                if (cell === 2) return 0xabcfc7;
+                return 0xabcfc7;
             }
 
             createBonusSprite(bonus) {
@@ -690,7 +655,6 @@
                 if (!Array.isArray(flames)) return;
 
                 const spawnedSprites = [];
-
                 const endAngles = {
                     left: 0,
                     right: 180,
@@ -711,11 +675,7 @@
                     flameSprite.setDepth(8);
 
                     if (f.kind === 'side') {
-                        if (f.dir === 'up' || f.dir === 'down') {
-                            flameSprite.setAngle(90);
-                        } else {
-                            flameSprite.setAngle(0);
-                        }
+                        flameSprite.setAngle(f.dir === 'up' || f.dir === 'down' ? 90 : 0);
                     } else if (f.kind === 'end') {
                         flameSprite.setAngle(endAngles[f.dir] ?? 0);
                     }
@@ -755,12 +715,26 @@
                 });
             }
 
+            updatePlayerDirection(sprite, direction) {
+                const charName = sprite.charName || 'flora';
+                const dirMap = {
+                    up: 'back',
+                    down: 'front',
+                    left: 'left',
+                    right: 'right'
+                };
+                const suffix = dirMap[direction] || 'front';
+                const key = `${charName}_${suffix}`;
+                if (this.textures.exists(key)) {
+                    sprite.setTexture(key);
+                }
+            }
+
             createOrUpdatePlayer(player) {
                 const targetX = player.x * this.tileSize + this.tileSize / 2;
                 const targetY = player.y * this.tileSize + this.tileSize / 2;
                 const isLocal = (player.id === socket.id);
 
-                // Choix du personnage selon le numéro du joueur
                 const NAMES = ['flora', 'clover', 'ivy', 'moon'];
                 const slotIndex = (typeof player.num === 'number' ? player.num : 0) % NAMES.length;
                 const charName = NAMES[slotIndex];
@@ -768,6 +742,7 @@
                 const sprite = this.playerSprites[player.id];
 
                 if (sprite) {
+                    sprite.charName = charName;
                     if (player.direction) {
                         this.updatePlayerDirection(sprite, player.direction);
                     }
@@ -784,37 +759,29 @@
                 } else {
                     const pSprite = this.add.sprite(targetX, targetY, `${charName}_front`);
                     pSprite.charName = charName;
-                    pSprite.setDisplaySize(this.tileSize - 10, this.tileSize - 10);
-                    pSprite.setDepth(10);
-
+                    pSprite.setDisplaySize(this.tileSize - 6, this.tileSize - 6);
+                    pSprite.setDepth(6);
+                    if (player.direction) {
+                        this.updatePlayerDirection(pSprite, player.direction);
+                    }
+                    this.playerSprites[player.id] = pSprite;
                     if (isLocal) {
                         this.localPlayer = pSprite;
                     }
-
-                    this.playerSprites[player.id] = pSprite;
                 }
-            }
-
-            updatePlayerDirection(sprite, direction) {
-                const charName = sprite.charName;
-                if (direction === 'up') sprite.setTexture(`${charName}_back`);
-                else if (direction === 'down') sprite.setTexture(`${charName}_front`);
-                else if (direction === 'left') sprite.setTexture(`${charName}_left`);
-                else if (direction === 'right') sprite.setTexture(`${charName}_right`);
             }
         }
 
-        // Configuration globale de l'instance Phaser
         const config = {
             type: Phaser.AUTO,
             width: 13 * 45,
             height: 13 * 45,
             parent: 'game-container',
-            backgroundColor: '#7a7fa7',
+            backgroundColor: '#abcfc7',
             scene: GameScene
         };
 
-        const game = new Phaser.Game(config);
+        new Phaser.Game(config);
     </script>
 </body>
 

@@ -109,17 +109,6 @@ function startMatch(room) {
     async function handleRoundEnd({ winnerNum }) {
         if (!room.match) return;
 
-        const alivePlayers = room.game && room.game.getAlivePlayers ? room.game.getAlivePlayers() : [];
-        for (const alivePlayer of alivePlayers) {
-            const nextPoints = (room.match.matchPoints[alivePlayer.num] || 0) + 100;
-            room.match.matchPoints[alivePlayer.num] = nextPoints;
-            alivePlayer.score = nextPoints;
-            io.to(alivePlayer.id).emit('playerScoreUpdated', {
-                id: alivePlayer.id,
-                score: nextPoints
-            });
-        }
-
         if (room.game) {
             room.game.cleanup();
             room.game = null;
@@ -132,6 +121,7 @@ function startMatch(room) {
         const currentRound = room.match.round;
         const maxRounds = room.match.maxRounds;
         const currentScores = { ...room.match.scores };
+        const currentPoints = { ...room.match.matchPoints };
 
         if (currentRound < maxRounds) {
             const finishedRound = currentRound;
@@ -141,6 +131,8 @@ function startMatch(room) {
                 nextRound: room.match.round,
                 maxRounds,
                 scores: currentScores,
+                points: currentPoints,
+                matchPoints: currentPoints,
                 durationMs: INTERMISSION_MS
             });
 
@@ -150,7 +142,7 @@ function startMatch(room) {
                 launchRound();
             }, INTERMISSION_MS);
         } else {
-            const finalPoints = room.match.points || {};
+            const finalPoints = room.match.matchPoints || {};
             const playersSummary = room.players.map(({ num, name }) => ({
                 num,
                 name,
@@ -173,25 +165,29 @@ function startMatch(room) {
             }
 
             io.to(room.id).emit('match:over', {
-                    matchNumber: room.matchCount,
-                    maxRounds,
-                    scores: currentScores,
-                    players: room.players.map(({ num, name }) => ({
-                        num,
-                        name,
-                        score: currentScores[num] || 0,
-                        points: room.match.matchPoints[num] || 0
-                    }))
-                });
-    
-                clearIntermission();
-                room.match = null;
-    
-                for (const p of room.players) {
-                    p.ready = false;
-                }
-                sendLobby(room);
+                round: maxRounds,
+                matchNumber: room.matchCount,
+                maxRounds,
+                scores: currentScores,
+                points: { ...finalPoints },
+                matchPoints: { ...finalPoints },
+                players: room.players.map(({ num, name }) => ({
+                    num,
+                    name,
+                    score: currentScores[num] || 0,
+                    roundsWon: currentScores[num] || 0,
+                    points: finalPoints[num] || 0
+                }))
+            });
+
+            clearIntermission();
+            room.match = null;
+
+            for (const p of room.players) {
+                p.ready = false;
             }
+            sendLobby(room);
+        }
     }
 
     function launchRound() {
@@ -201,7 +197,9 @@ function startMatch(room) {
         io.to(room.id).emit('match:roundStart', {
             round: room.match.round,
             maxRounds: room.match.maxRounds,
-            scores: { ...room.match.scores }
+            scores: { ...room.match.scores },
+            points: { ...room.match.matchPoints },
+            matchPoints: { ...room.match.matchPoints }
         });
 
         attachConnectedPlayersToCurrentGame();
@@ -229,7 +227,7 @@ function startMatch(room) {
 // --- Une partie (manche) par room ---
 function createGame(room, onRoundEnd, roundNumber = 1) {
     const roomId = room.id;
-    const roomIo = io.to(roomId); // N'émet QU'AUX joueurs de cette room
+    const roomIo = io.to(roomId);
     const gameGrid = createGrid(GRID_WIDTH, GRID_HEIGHT, roundNumber);
     const players = {};
     const deadNums = new Set();
@@ -237,14 +235,15 @@ function createGame(room, onRoundEnd, roundNumber = 1) {
     const bombTimers = new Set();
     const bonuses = {};
 
-    // Gestion du chrono de la manche
     let endsAt = Date.now() + ROUND_DURATION_MS;
     let phase = 'active';
     let roundFinished = false;
 
     function addMatchPoints(playerNum, amount) {
-        if (!room.match || !room.match.points) return;
-        room.match.points[playerNum] = (room.match.points[playerNum] || 0) + amount;
+        if (!room.match || !room.match.matchPoints) return 0;
+        const next = (room.match.matchPoints[playerNum] || 0) + amount;
+        room.match.matchPoints[playerNum] = next;
+        return next;
     }
 
     function getAlivePlayers() {
@@ -269,25 +268,26 @@ function createGame(room, onRoundEnd, roundNumber = 1) {
         const awardedIds = [];
 
         for (const p of survivors) {
-            addMatchPoints(p.num, 100);
-            const updatedScore = typeof p.increaseScore === 'function'
-                ? p.increaseScore(100)
-                : false;
-
-            if (updatedScore !== false) {
-                awardedIds.push(p.id);
-                roomIo.emit('playerScoreUpdated', {
-                    id: p.id,
-                    score: updatedScore
-                });
-            }
+            const nextPoints = addMatchPoints(p.num, 100);
+            p.score = nextPoints;
+            awardedIds.push(p.id);
+            roomIo.emit('playerScoreUpdated', {
+                id: p.id,
+                score: nextPoints,
+                points: nextPoints
+            });
         }
 
         roomIo.emit('round:end', {
             reason,
+            round: roundNumber,
+            maxRounds: MAX_ROUNDS,
             winnerNum,
             survivalBonus: 100,
-            awardedIds
+            awardedIds,
+            scores: room.match ? { ...room.match.scores } : {},
+            points: room.match ? { ...room.match.matchPoints } : {},
+            matchPoints: room.match ? { ...room.match.matchPoints } : {}
         });
 
         if (typeof onRoundEnd === 'function') {
@@ -384,7 +384,9 @@ function createGame(room, onRoundEnd, roundNumber = 1) {
                 socket.emit('match:state', {
                     round: room.match.round,
                     maxRounds: room.match.maxRounds,
-                    scores: { ...room.match.scores }
+                    scores: { ...room.match.scores },
+                    points: { ...room.match.matchPoints },
+                    matchPoints: { ...room.match.matchPoints }
                 });
             }
 
@@ -392,9 +394,12 @@ function createGame(room, onRoundEnd, roundNumber = 1) {
             if (players[socket.id]) {
                 socket.emit('playerStatsUpdated', players[socket.id]);
                 socket.emit('playerHurt', { id: socket.id, lives: players[socket.id].lives });
-                socket.emit('playerScoreUpdated', { id: socket.id, score: players[socket.id].score });
+                socket.emit('playerScoreUpdated', {
+                    id: socket.id,
+                    score: players[socket.id].score,
+                    points: players[socket.id].score
+                });
             }
-            
         });
 
         socket.on('playerMove', (direction) => {
@@ -553,16 +558,13 @@ function createGame(room, onRoundEnd, roundNumber = 1) {
                     if (p.alive && flameKeys.has(`${p.x},${p.y}`)) {
                         handlePlayerDeath(p);
                         if (bomber && bomber.alive && p.id !== bomber.id) {
-                            const updatedScore = bomber.increaseScore(50);
-                            if (updatedScore !== false) {
-                                if (room.match) {
-                                    room.match.matchPoints[bomber.num] = updatedScore;
-                                }
-                                roomIo.emit('playerScoreUpdated', {
-                                    id: bomber.id,
-                                    score: updatedScore
-                                });
-                            }
+                            const nextPoints = addMatchPoints(bomber.num, 50);
+                            bomber.score = nextPoints;
+                            roomIo.emit('playerScoreUpdated', {
+                                id: bomber.id,
+                                score: nextPoints,
+                                points: nextPoints
+                            });
                         }
                     }
                 }
@@ -623,7 +625,7 @@ function waitForPlayer(room, player) {
 }
 
 function canStart(room) {
-    return room.players.length >= 2 && room.players.every(p => p.ready && p.socketId);
+    return room.players.length >= 2 && room.players.every(p => p.socketId);
 }
 
 function sendLobby(room) {
