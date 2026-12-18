@@ -4,101 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Select</title>
-    <link rel="stylesheet" href="css/menu.css">
+    <link rel="stylesheet" href="css/index.css">
     <script src="/socket.io/socket.io.js"></script>
-    <style>
-        .rules-bar {
-            display: flex;
-            justify-content: center;
-            margin: 16px 0 8px;
-        }
 
-        .rules-btn {
-            background: #9f85b4;
-            font-size: 1rem;
-            padding: 8px 36px;
-            border-radius: 30px;
-            font-family: sans-serif;
-            font-weight: bold;
-            cursor: pointer;
-        }
 
-        .rules-backdrop {
-            position: fixed;
-            inset: 0;
-            background: rgba(10, 10, 18, 0.72);
-            display: none;
-            align-items: center;
-            justify-content: center;
-            z-index: 10000;
-            padding: 16px;
-        }
-
-        .rules-backdrop.is-open {
-            display: flex;
-        }
-
-        .rules-modal {
-            background: #1a1a26;
-            color: #ffffff;
-            border: 2px solid #9f85b4;
-            border-radius: 12px;
-            padding: 24px 28px;
-            max-width: 460px;
-            width: 100%;
-            font-family: sans-serif;
-            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-        }
-
-        .rules-modal h2 {
-            margin: 0 0 14px;
-            font-size: 24px;
-            text-align: center;
-        }
-
-        .rules-list {
-            margin: 0 0 18px;
-            padding-left: 20px;
-            line-height: 1.6;
-            font-size: 15px;
-        }
-
-        .rules-bonuses {
-            display: grid;
-            gap: 10px;
-            margin-bottom: 20px;
-        }
-
-        .rules-bonus-row {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            background: rgba(255, 255, 255, 0.06);
-            border-radius: 8px;
-            padding: 8px 12px;
-            font-size: 15px;
-        }
-
-        .rules-bonus-row img {
-            width: 34px;
-            height: 34px;
-            object-fit: contain;
-            flex-shrink: 0;
-        }
-
-        .rules-close-btn {
-            display: block;
-            margin: 0 auto;
-            background: #ffffff;
-            color: #1a1a26;
-            border: none;
-            border-radius: 8px;
-            padding: 10px 24px;
-            font-size: 15px;
-            font-weight: bold;
-            cursor: pointer;
-        }
-    </style>
 </head>
 <body>
     <div class="rules-bar">
@@ -115,7 +24,7 @@
         <div class="select-create">
             <h2>Create a room</h2>
             <input id="username-create" type="text" placeholder="username" maxlength="15">
-            <button id="select-create">Create</button>
+            <button id="select-created">Create</button>
         </div>
     </div>
 
@@ -181,9 +90,7 @@
                 }
             });
         })();
-    </script>
 
-    <script>
         const socket = io();
         const $ = (id) => document.getElementById(id);
 
@@ -198,7 +105,7 @@
         socket.on('roomNotFound', () => $('select-error').textContent = 'Room introuvable');
         socket.on('roomFull', () => $('select-error').textContent = 'Room pleine ou partie déjà lancée');
 
-        $('select-create').onclick = () => socket.emit('createRoom', $('username-create').value);
+        $('select-created').onclick = () => socket.emit('createRoom', $('username-create').value);
         $('select-join').onclick = () =>
             socket.emit('joinRoom', $('button-select-enter').value, $('username-join').value);
     </script>
