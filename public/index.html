@@ -1,20 +1,32 @@
 <!DOCTYPE html>
 <html lang="fr">
+
 <head>
     <meta charset="UTF-8">
     <title>Bomberman</title>
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="css/index.css">
     <!-- Import de Phaser et Socket.io -->
     <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
     <script src="/socket.io/socket.io.js"></script>
 </head>
+
 <body>
     <header>
         <ul>
-            <li><a href="menu.html">Menu</a></li>
-            <li id="timer-display">temps : 2:00</li>
-            <li id="score">score : 0</li>
-            <li id="lives">lives : 0</li>
+            <li><a href="menu.html"> 
+                    MENU 
+                    <span class="spark">✦</span>
+                    <span class="spark">✦</span>
+                    <span class="spark">✦</span>
+                    <span class="spark">✦</span>
+                    <span class="spark">✦</span>
+                    <span class="spark">✦</span>
+                </a>
+            </li>
+            <li id="timer-display">TIME : 2:00</li>
+            <li id="score">SCORE : 0</li>
+            <li id="lives">LIVES : 0</li>
+
         </ul>
     </header>
     <main>
@@ -249,6 +261,9 @@
                         this.moveDuration = stats.moveDelay;
                     }
                 });
+
+            
+               
 
                 socket.on('playerDied', (data) => {
                     const sprite = this.playerSprites[data.id];
@@ -769,4 +784,5 @@
         new Phaser.Game(config);
     </script>
 </body>
+
 </html>
