@@ -23,8 +23,10 @@
                     <span class="spark">✦</span>
                 </a>
             </li>
-            <li>TEMPS : 2:00</li>
+            <li>TIME : 2:00</li>
             <li>SCORE : 0</li>
+            <li id="lives">LIVES : 0</li>
+
         </ul>
     </header>
     <main>
@@ -33,7 +35,91 @@
     </main>
 
     <script>
-        const socket = io();
+        const socket = io({ auth: { roomId: sessionStorage.getItem('roomId'), token: sessionStorage.getItem('token') } });
+        const timerEl = document.getElementById('timer-display');
+        const startBtn = document.getElementById('start-btn');
+        const lives = document.getElementById("lives");
+        const scoreEl = document.getElementById("score");
+
+        let timerPhase = 'waiting'; // 'waiting' | 'active' | 'ended'
+        let roundEndsAt = null;
+        let clockOffsetMs = 0;
+
+        function formatClock(totalSeconds) {
+            //Rounds totalSeconds down to a whole number
+            const clamped = Math.max(0, Math.floor(totalSeconds));
+            const minutes = Math.floor(clamped / 60);
+            const seconds = clamped % 60;
+            //joins minutes and seconds, padding seconds with a leading 0 if it's a single digit (so 5 becomes "05", while minutes is not zero-padded, e.g., "2:05").
+            return `${minutes}:${String(seconds).padStart(2, '0')}`;
+        }
+
+        function updateStartButton() {
+            if (!startBtn) return;
+            startBtn.disabled = timerPhase === 'active';
+        }
+
+        function renderTimerDisplay() {
+            if (!timerEl) return;
+
+            if (timerPhase === 'waiting' || !roundEndsAt) {
+                timerEl.textContent = 'temps : 2:00';
+                return;
+            }
+
+            const estimatedServerNow = Date.now() + clockOffsetMs;
+            const secondsLeft = Math.ceil(Math.max(0, roundEndsAt - estimatedServerNow) / 1000);
+            timerEl.textContent = `temps : ${formatClock(secondsLeft)}`;
+        }
+
+        function applyTimerPayload(data) {
+            if (!data) return;
+            if (typeof data.serverNow === 'number') {
+                clockOffsetMs = data.serverNow - Date.now();
+            }
+            if (data.phase) {
+                timerPhase = data.phase;
+            }
+            if (typeof data.endsAt === 'number') {
+                roundEndsAt = data.endsAt;
+            }
+            updateStartButton();
+            renderTimerDisplay();
+        }
+
+        if (startBtn) {
+            startBtn.addEventListener('click', () => {
+                socket.emit('startGame');
+            });
+        }
+
+        socket.on('timer:start', (data) => applyTimerPayload({ ...data, phase: 'active' }));
+        socket.on('timer:sync', (data) => applyTimerPayload(data));
+        socket.on('timer:tick', (data) => applyTimerPayload({ ...data, phase: 'active' }));
+        socket.on('round:end', () => {
+            timerPhase = 'ended';
+            roundEndsAt = null;
+            updateStartButton();
+            renderTimerDisplay();
+        });
+
+        setInterval(renderTimerDisplay, 200);
+
+        //updates score 
+        function updateScore(newScore){
+            if (!scoreEl) return;
+            scoreEl.textContent =  `score : ${newScore}`;
+        }
+
+        socket.on('playerScoreUpdated', (data) => {
+            if (!data) return;
+            if (data.id === socket.id) {
+                updateScore(data.score);
+            }
+        });
+        
+
+        socket.on('notInRoom', () => location.replace('select.html'));
 
         // Définition de la scène principale du jeu
         class GameScene extends Phaser.Scene {
@@ -79,6 +165,9 @@
                 this.load.image('explosion_center', '/Sprite_Elements/Explosion00.png');
                 this.load.image('explosion_side', '/Sprite_Elements/Explosion01.png');
                 this.load.image('explosion_end', '/Sprite_Elements/Explosion02.png');
+                this.load.image('bonus_cd', '/Sprite_Elements/Bonus_cooldown.png');
+                this.load.image('bonus_speed', '/Sprite_Elements/Bonus_speed.png');
+                this.load.image('bonus_range', '/Sprite_Elements/Bonus_range.png');
             }
 
             create() {
@@ -91,6 +180,12 @@
                 this.bonusSprites = {};
                 this.gridRects = [];
                 this.gridSprites = [];
+
+                socket.on('match:roundStart', () => {
+                    this.hideDeathPopup();
+                    this.clearRoundVisuals();
+                    socket.emit('requestGameData');
+                });
 
                 // Écoute de la grille initiale envoyée par le serveur
                 socket.on('initGrid', (grid) => {
@@ -117,6 +212,7 @@
                 // Suppression du sprite d'un joueur déconnecté
                 socket.on('removePlayer', (id) => {
                     if (this.playerSprites[id]) {
+                        if (this.playerSprites[id].moveTween) this.playerSprites[id].moveTween.stop();
                         this.playerSprites[id].destroy();
                         delete this.playerSprites[id];
                     }
@@ -137,16 +233,21 @@
                 socket.on('bonusDestroyed', (data) => {
                     this.removeBonusSprite(data.id);
                 });
+                socket.on('match:over', (data) => {
+                    // Stocke les résultats pour les afficher sur la page scoreboard
+                    sessionStorage.setItem('matchResult', JSON.stringify(data || {}));
 
+                    // Redirection automatique vers la page scoreboard
+                    location.replace('scoreboard.html');
+                });
                 socket.on('playerStatsUpdated', (stats) => {
                     if (stats && typeof stats.moveDelay === 'number') {
                         this.moveDuration = stats.moveDelay;
                     }
                 });
 
-
-                this.bombFlashTimers = {};
-                this.gridRects = [];
+            
+               
 
                 socket.on('playerDied', (data) => {
                     const sprite = this.playerSprites[data.id];
@@ -159,6 +260,12 @@
                     if (data.id === socket.id) {
                         this.localPlayer = null;
                         this.showDeathPopup();
+                    }
+                });
+
+                socket.on('playerHurt', (data) => {
+                    if (data.id === socket.id && lives && typeof data.lives === 'number') {
+                        lives.textContent = `lives : ${data.lives}`;
                     }
                 });
 
@@ -220,7 +327,6 @@
                     }
                 });
 
-
                 // Demande des données de jeu une fois que les écouteurs sont prêts
                 socket.emit('requestGameData');
             }
@@ -257,8 +363,46 @@
                 if (existing) existing.remove();
             }
 
+            clearRoundVisuals() {
+                for (const row of this.gridRects) {
+                    if (!Array.isArray(row)) continue;
+                    for (const rect of row) {
+                        if (rect && rect.scene) rect.destroy();
+                    }
+                }
+                this.gridRects = [];
 
+                for (const row of this.gridSprites) {
+                    if (!Array.isArray(row)) continue;
+                    for (const sprite of row) {
+                        if (sprite && sprite.scene) sprite.destroy();
+                    }
+                }
+                this.gridSprites = [];
 
+                for (const id in this.playerSprites) {
+                    const pSprite = this.playerSprites[id];
+                    if (pSprite?.moveTween) pSprite.moveTween.stop();
+                    if (pSprite?.scene) pSprite.destroy();
+                }
+                this.playerSprites = {};
+                this.localPlayer = null;
+
+                for (const id in this.bombSprites) {
+                    if (this.bombSprites[id]?.scene) this.bombSprites[id].destroy();
+                }
+                this.bombSprites = {};
+
+                for (const id in this.bombFlashTimers) {
+                    this.bombFlashTimers[id]?.remove(false);
+                }
+                this.bombFlashTimers = {};
+
+                for (const id in this.bonusSprites) {
+                    if (this.bonusSprites[id]?.scene) this.bonusSprites[id].destroy();
+                }
+                this.bonusSprites = {};
+            }
 
             update(time) {
                 if (Phaser.Input.Keyboard.JustDown(this.spaceKey)) {
@@ -281,8 +425,8 @@
             }
 
             drawGrid(grid) {
-                this.gridRects = [];
-                this.gridSprites = [];
+                this.hideDeathPopup();
+                this.clearRoundVisuals();
 
                 for (let y = 0; y < grid.length; y++) {
                     this.gridRects[y] = [];
@@ -330,29 +474,20 @@
                 const px = bonus.x * this.tileSize + this.tileSize / 2;
                 const py = bonus.y * this.tileSize + this.tileSize / 2;
 
-                // Couleur et lettre distinctives par type de bonus :
-                // 'speed' (Vitesse) = jaune, 'range' (Portée) = rouge/orange, 'bomb_cooldown' (Temps de pose) = bleu
-                const styles = {
-                    speed: { color: 0xf5c518, label: 'V' },
-                    range: { color: 0xe84828, label: 'R' },
-                    bomb_cooldown: { color: 0x2b8cbe, label: 'T' }
+                const textures = {
+                    speed: 'bonus_speed',
+                    range: 'bonus_range',
+                    bomb_cooldown: 'bonus_cd'
                 };
-                const style = styles[bonus.type] || { color: 0xffffff, label: '+' };
 
-                const container = this.add.container(px, py);
-                container.setDepth(4);
+                const textureKey = textures[bonus.type];
+                if (!textureKey || !this.textures.exists(textureKey)) return;
 
-                const badge = this.add.circle(0, 0, this.tileSize * 0.32, style.color, 1);
-                badge.setStrokeStyle(2, 0x1e242b);
+                const sprite = this.add.sprite(px, py, textureKey);
+                sprite.setDisplaySize(this.tileSize - 10, this.tileSize - 10);
+                sprite.setDepth(4);
 
-                const text = this.add.text(0, 0, style.label, {
-                    fontSize: '15px',
-                    fontStyle: 'bold',
-                    color: '#ffffff'
-                }).setOrigin(0.5);
-
-                container.add([badge, text]);
-                this.bonusSprites[bonus.id] = container;
+                this.bonusSprites[bonus.id] = sprite;
             }
 
             removeBonusSprite(id) {

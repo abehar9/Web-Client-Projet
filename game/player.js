@@ -8,6 +8,7 @@ class Player {
         this.lives = 1; 
         this.num = num;    // Nombre de vies
         this.alive = true;
+        this.score = 0;
 
         this.maxBombs = 1;     // Nombre max de bombes posables en même temps
         this.activeBombs = 0;  // Bombes actuellement actives sur la grille
@@ -39,6 +40,15 @@ class Player {
             return true; // player died
         }
         return false; // player survived with fewer lives
+    }
+
+    //increase score
+    increaseScore(amount) {
+        if (!this.alive || typeof amount !== 'number' || Number.isNaN(amount)) {
+            return false;
+        }
+        this.score = (this.score || 0) + amount;
+        return this.score;
     }
 }
 
