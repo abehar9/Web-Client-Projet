@@ -6,9 +6,105 @@
     <title>Select</title>
     <link rel="stylesheet" href="style.css">
     <script src="/socket.io/socket.io.js"></script>
-</head>
+    <style>
+        .rules-bar {
+            display: flex;
+            justify-content: center;
+            margin: 16px 0 8px;
+        }
 
+        .rules-btn {
+            background: #9f85b4;
+            font-size: 1rem;
+            padding: 8px 36px;
+            border-radius: 30px;
+            font-family: sans-serif;
+            font-weight: bold;
+            cursor: pointer;
+        }
+
+        .rules-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(10, 10, 18, 0.72);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 10000;
+            padding: 16px;
+        }
+
+        .rules-backdrop.is-open {
+            display: flex;
+        }
+
+        .rules-modal {
+            background: #1a1a26;
+            color: #ffffff;
+            border: 2px solid #9f85b4;
+            border-radius: 12px;
+            padding: 24px 28px;
+            max-width: 460px;
+            width: 100%;
+            font-family: sans-serif;
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+        }
+
+        .rules-modal h2 {
+            margin: 0 0 14px;
+            font-size: 24px;
+            text-align: center;
+        }
+
+        .rules-list {
+            margin: 0 0 18px;
+            padding-left: 20px;
+            line-height: 1.6;
+            font-size: 15px;
+        }
+
+        .rules-bonuses {
+            display: grid;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        .rules-bonus-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            background: rgba(255, 255, 255, 0.06);
+            border-radius: 8px;
+            padding: 8px 12px;
+            font-size: 15px;
+        }
+
+        .rules-bonus-row img {
+            width: 34px;
+            height: 34px;
+            object-fit: contain;
+            flex-shrink: 0;
+        }
+
+        .rules-close-btn {
+            display: block;
+            margin: 0 auto;
+            background: #ffffff;
+            color: #1a1a26;
+            border: none;
+            border-radius: 8px;
+            padding: 10px 24px;
+            font-size: 15px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+    </style>
+</head>
 <body>
+    <div class="rules-bar">
+        <button id="open-rules-btn" class="rules-btn" type="button">Rules</button>
+    </div>
+
     <div class="select-container">
         <div class="select-enter">
             <h2>Enter a room</h2>
@@ -22,7 +118,70 @@
             <button id="select-create">Create</button>
         </div>
     </div>
+
     <p id="select-error"></p>
+
+    <div id="rules-backdrop" class="rules-backdrop" role="dialog" aria-modal="true" aria-labelledby="rules-title" aria-hidden="true">
+        <div class="rules-modal">
+            <h2 id="rules-title">Game Rules</h2>
+
+            <ul class="rules-list">
+                <li><strong>3 rounds</strong> per match.</li>
+                <li><strong>+50 points</strong> for killing another player.</li>
+                <li><strong>+100 points</strong> for surviving a round.</li>
+                <li><strong>Touch another player = you die.</strong></li>
+            </ul>
+
+            <div class="rules-bonuses">
+                <div class="rules-bonus-row">
+                    <img src="/Sprite_Elements/Bonus_cooldown.png" alt="Cooldown bonus">
+                    <span><strong>Cooldown:</strong> Lets you place two or more bombs at a time.</span>
+                </div>
+                <div class="rules-bonus-row">
+                    <img src="/Sprite_Elements/Bonus_range.png" alt="Range bonus">
+                    <span><strong>Range:</strong> Gives flames more range.</span>
+                </div>
+                <div class="rules-bonus-row">
+                    <img src="/Sprite_Elements/Bonus_speed.png" alt="Speed bonus">
+                    <span><strong>Speed:</strong> Lets you move faster.</span>
+                </div>
+            </div>
+
+            <button id="close-rules-btn" class="rules-close-btn" type="button">Got it</button>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            const openBtn = document.getElementById('open-rules-btn');
+            const closeBtn = document.getElementById('close-rules-btn');
+            const backdrop = document.getElementById('rules-backdrop');
+            if (!openBtn || !closeBtn || !backdrop) return;
+
+            function openRules() {
+                backdrop.classList.add('is-open');
+                backdrop.setAttribute('aria-hidden', 'false');
+            }
+
+            function closeRules() {
+                backdrop.classList.remove('is-open');
+                backdrop.setAttribute('aria-hidden', 'true');
+            }
+
+            openBtn.addEventListener('click', openRules);
+            closeBtn.addEventListener('click', closeRules);
+
+            backdrop.addEventListener('click', (e) => {
+                if (e.target === backdrop) closeRules();
+            });
+
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && backdrop.classList.contains('is-open')) {
+                    closeRules();
+                }
+            });
+        })();
+    </script>
 
     <script>
         const socket = io();

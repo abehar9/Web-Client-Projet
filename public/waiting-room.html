@@ -74,7 +74,7 @@
                 if (player) label = player.name + (num === lobby.hostNum ? ' (Leader) ' : '') + (num === myNum ? ' (You)' : '');
 
                 card.querySelector('h2').textContent = label;
-                checkbox.checked = Boolean(player.ready);
+                checkbox.checked = Boolean(player && player.ready);
                 checkbox.disabled = num !== myNum; // on ne peut cocher que son switch
             });
 
