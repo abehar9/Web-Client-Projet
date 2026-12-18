@@ -6,6 +6,8 @@ import { createGrid } from './game/game.js';
 import Player from './game/player.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import PlayerModel from './database/models/PlayerModel.js';
+import { connectDB } from './database/connection.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -24,10 +26,23 @@ const io = new Server(server);
 app.use(express.static(__dirname));
 
 app.get('/', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public/menu.html')); // Change 'menu.html' to your actual filename
+    res.sendFile(path.join(__dirname, 'public/menu.html'));
 });
 
 app.use(express.static('public'));
+
+app.get('/api/scoreboard', async (req, res) => {
+    try {
+        const players = await PlayerModel.find({})
+            .sort({ score: -1, username: 1 })
+            .limit(4)
+            .lean();
+        res.json({ players });
+    } catch (err) {
+        console.error('Erreur lecture PlayerModel:', err);
+        res.status(500).json({ error: 'Erreur serveur' });
+    }
+});
 
 const GRID_WIDTH = 13;
 const GRID_HEIGHT = 13;
@@ -91,7 +106,7 @@ function startMatch(room) {
         }
     }
 
-    function handleRoundEnd({ winnerNum }) {
+    async function handleRoundEnd({ winnerNum }) {
         if (!room.match) return;
 
         const alivePlayers = room.game && room.game.getAlivePlayers ? room.game.getAlivePlayers() : [];
@@ -135,6 +150,28 @@ function startMatch(room) {
                 launchRound();
             }, INTERMISSION_MS);
         } else {
+            const finalPoints = room.match.points || {};
+            const playersSummary = room.players.map(({ num, name }) => ({
+                num,
+                name,
+                roundsWon: currentScores[num] || 0,
+                points: finalPoints[num] || 0
+            }));
+
+            try {
+                await Promise.all(
+                    playersSummary.map((p) =>
+                        PlayerModel.findOneAndUpdate(
+                            { username: p.name },
+                            { $inc: { score: p.points } },
+                            { upsert: true, new: true, setDefaultsOnInsert: true }
+                        )
+                    )
+                );
+            } catch (err) {
+                console.error('Erreur sauvegarde PlayerModel:', err);
+            }
+
             io.to(room.id).emit('match:over', {
                     matchNumber: room.matchCount,
                     maxRounds,
@@ -205,6 +242,11 @@ function createGame(room, onRoundEnd, roundNumber = 1) {
     let phase = 'active';
     let roundFinished = false;
 
+    function addMatchPoints(playerNum, amount) {
+        if (!room.match || !room.match.points) return;
+        room.match.points[playerNum] = (room.match.points[playerNum] || 0) + amount;
+    }
+
     function getAlivePlayers() {
         return Object.values(players).filter((p) => p.alive);
     }
@@ -223,7 +265,30 @@ function createGame(room, onRoundEnd, roundNumber = 1) {
         phase = 'ended';
         clearInterval(tickInterval);
 
-        roomIo.emit('round:end', { reason, winnerNum });
+        const survivors = getAlivePlayers();
+        const awardedIds = [];
+
+        for (const p of survivors) {
+            addMatchPoints(p.num, 100);
+            const updatedScore = typeof p.increaseScore === 'function'
+                ? p.increaseScore(100)
+                : false;
+
+            if (updatedScore !== false) {
+                awardedIds.push(p.id);
+                roomIo.emit('playerScoreUpdated', {
+                    id: p.id,
+                    score: updatedScore
+                });
+            }
+        }
+
+        roomIo.emit('round:end', {
+            reason,
+            winnerNum,
+            survivalBonus: 100,
+            awardedIds
+        });
 
         if (typeof onRoundEnd === 'function') {
             onRoundEnd({ reason, winnerNum });
@@ -542,7 +607,6 @@ function removePlayer(room, player) {
         else if (room.game) room.game.cleanup();
         delete rooms[room.id];
     } else if (room.match && room.players.length < 2) {
-        // S'il reste moins de 2 joueurs en plein match, on arrête proprement la série et on revient au lobby
         room.match.cleanupMatch();
         for (const p of room.players) p.ready = false;
         io.to(room.id).emit('match:aborted');
@@ -635,6 +699,8 @@ io.on('connection', (socket) => {
 
     socket.on('leaveRoom', () => removePlayer(room, me));
 });
+
+await connectDB();
 
 server.listen(8080, () => {
     console.log('Serveur lancé sur http://localhost:8080');

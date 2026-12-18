@@ -7,6 +7,35 @@
     <title>Scoreboard</title>
 </head>
 <body>
+    <script>
+        async function loadScoreboard() {
+            try {
+                const res = await fetch('/api/scoreboard', { cache: 'no-store' });
+                if (!res.ok) return;
+                const { players = [] } = await res.json();
+
+                const cards = document.querySelectorAll('.sb-joueurs .sb-joueur');
+                const ordinals = ['1st', '2nd', '3rd', '4th'];
+
+                cards.forEach((card, i) => {
+                    const p = players[i];
+                    if (!p) {
+                        card.style.display = 'none';
+                        return;
+                    }
+                    card.style.display = '';
+                    card.querySelector('h2').textContent = p.username;
+                    const ps = card.querySelectorAll('p');
+                    if (ps[0]) ps[0].textContent = ordinals[i] || `${i + 1}th`;
+                    if (ps[1]) ps[1].textContent = `${p.score ?? 0}pt`;
+                });
+            } catch (err) {
+                console.error('Erreur chargement scoreboard:', err);
+            }
+        }
+
+        loadScoreboard();
+    </script>
     <div class="sb-joueurs">
         <div class="sb-joueur">
             <div class="sb-joueur-avatar"><img src="" alt="avatar du joueur"></div>
