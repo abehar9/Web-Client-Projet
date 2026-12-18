@@ -48,7 +48,7 @@
 
 
 ------Démarrer le jeu 
-    npm start
+    npm run
     node index.js
 
 
