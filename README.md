@@ -1,40 +1,56 @@
 # Web-Client-Projet
 
-# PREREQUIS INSTALLATION 
-# ÉTAPE 0 - CLONER LE GITHUB sur sa machine
-# ÉTAPE 1 - INSTALLER NODE.JS & MONGOOSE
---- Pour Windows ---
-//TO-DO
+## ÉTAPE 0 - CLONER LE GITHUB sur sa machine
+    git clone https://github.com/abehar9/Web-Client-Projet.git
+    cd Web-Client-Projet
 
---- Pour Linux, macOS ---
-------Installer nvm 
-curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
-------Redemarrer le terminal
-\. "$HOME/.nvm/nvm.sh"
-------Installer la dernière version de Node.js
-nvm install --lts
-------Installer npm
-npm install
-------Verifier la version de Node et de npm
-node -v
-npm -v
-------Installer Mongoose
-npm install mongoose 
-//puis rentrer le mot de passe de notre compte macOs
+
+## ÉTAPE 1 - INSTALLER NODE.JS & MONGOOSE
+### Windows (PowerShell)
+--- Installer Git, Node.js (LTS) et MongoDB
+       winget install Git.Git
+       winget install OpenJS.NodeJS.LTS
+       winget install MongoDB.Server
+       winget install MongoDB.Shell
+
+--- Fermer puis réouvrir le Powershell
+
+--- Installer les dépendances (npm)
+    npm install
+    npm -v
+
+### Linux, macOS
+--- Installer nvm, puis redémarrer le terminal
+    curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
+    \. "$HOME/.nvm/nvm.sh"
+    nvm install --lts
+    node -v
+    
+--- Installer les dépendances (npm)
+    npm install
+    npm -v
+
+--- Installer Mongoose
+    npm install mongoose 
+
 ------Installer Mongodb community
-brew trust --formula mongodb/brew/mongodb-community
-brew trust --formula mongodb/brew/mongodb-database-tools
-brew install mongodb-community
+    brew trust --formula mongodb/brew/mongodb-community
+    brew trust --formula mongodb/brew/mongodb-database-tools
+    brew install mongodb-community
 
-# ÉTAPE 2 - 
---- Pour Windows ---
 
---- Linux, macOs ---
-brew services start mongodb/brew/mongodb-community
+# ÉTAPE 2 - Lancer le Jeu
+--- Lancer MongoDB community
+### Windows (PowerShell)
+    net start MongoDB
+### Linux, macOS
+    brew services start mongodb/brew/mongodb-community
+
 
 ------Démarrer le jeu 
-npm run
-node index.js
+    npm start
+    node index.js
 
-ENJOY!
+
+ENJOY! !!
 
